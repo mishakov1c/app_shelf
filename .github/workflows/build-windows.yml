@@ -235,16 +235,20 @@ jobs:
             [void]$process.Start()
             $out = $process.StandardOutput.ReadToEndAsync()
             $err = $process.StandardError.ReadToEndAsync()
-            if (-not $process.WaitForExit(180000)) {
+            # Expanded multi-peer snapshot regression includes both native manual-choice wire directions.
+            $testTimeoutSeconds = if ($test.Name -eq 'ReminderSnapshot.Tests.ps1') { 360 } else { 180 }
+            $testStarted = [Diagnostics.Stopwatch]::StartNew()
+            if (-not $process.WaitForExit($testTimeoutSeconds * 1000)) {
               $process.Kill()
               $process.WaitForExit()
               Write-Host $out.Result
               Write-Host $err.Result
-              throw "TIMEOUT $($test.Name) after 180 seconds"
+              throw "TIMEOUT $($test.Name) after $testTimeoutSeconds seconds"
             }
             Write-Host $out.Result
             Write-Host $err.Result
             if ($process.ExitCode -ne 0) { throw "FAIL $($test.Name) (exit $($process.ExitCode))" }
+            Write-Host "PASS process $($test.Name) duration $([Math]::Round($testStarted.Elapsed.TotalSeconds,1)) seconds (limit $testTimeoutSeconds)"
             if ($test.Name -eq 'FloatingBackdrop.Tests.ps1') {
               if (!$out.Result.Contains('PASS pinned beta.14 -> backdrop candidate, nonempty profile') -or
                   !$out.Result.Contains('PASS floating backdrop contract: independent menus')) {
