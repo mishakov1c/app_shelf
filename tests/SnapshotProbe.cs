@@ -1017,6 +1017,7 @@ internal static class SnapshotProbe
     {
         ReminderSyncPassResult l=null,r=null;
         for(int i=0;i<4;i++){l=left.Synchronize();r=right.Synchronize();}
+        if(l.PendingCount!=0||r.PendingCount!=0||l.ConflictCount!=0||r.ConflictCount!=0||l.SkippedOccurrences!=0||r.SkippedOccurrences!=0) foreach(var snapshot in root.Child.Files) {Console.WriteLine("SYNTH-STATE "+snapshot.Key+" "+snapshot.Value);}
         Check(l.PendingCount==0&&r.PendingCount==0&&l.ConflictCount==0&&r.ConflictCount==0&&l.SkippedOccurrences==0&&r.SkippedOccurrences==0,
             "explicit choice did not converge: pending "+l.PendingCount+"/"+r.PendingCount+" conflict "+l.ConflictCount+"/"+r.ConflictCount+" skipped "+l.SkippedOccurrences+"/"+r.SkippedOccurrences);
     }
@@ -1079,6 +1080,7 @@ internal static class SnapshotProbe
                 Check(refused&&ReminderInitialSeriesSync.SameDocument(before,Read(b))&&pending.All(e=>b.ReadPendingChanges(Int32.MaxValue).Any(p=>p.SameEnvelope(e))),"incomplete decision lost domain or pending data");
                 cb.Synchronize();shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==seriesId);
             }
+            Console.WriteLine("EXPLICIT-RESOLVE "+label+" old="+prior.Id+" old2="+incompatible.Id+" compatible="+compatible.Id);
             var resolution=cb.ResolveSeriesConflict(seriesId,keepLocal,shown.RemoteObject,shown);
             Check(resolution.Status=="resolved","explicit known series choice rejected: "+resolution.Status);
             SettleChoicePair(ca,cb);
