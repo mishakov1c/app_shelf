@@ -613,18 +613,21 @@ namespace AppShelf
                 new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
             private readonly HashSet<string> terminalKeys=new HashSet<string>(StringComparer.Ordinal);
             private readonly List<TerminalHead> terminalHeads=new List<TerminalHead>();
+            private bool historicalCloud;
+            internal void PrepareHistoricalCloud() { historicalCloud=true; }
+            internal bool InspectingHistoricalCloud { get { return historicalCloud&&terminalHeads.Count!=0; } }
             private sealed class TerminalHead
             {
                 internal readonly Dictionary<string,List<ReminderSyncEnvelope>> Records=
                     new Dictionary<string,List<ReminderSyncEnvelope>>(StringComparer.Ordinal);
-                internal TerminalHead(ReminderSnapshotV2 snapshot,HashSet<string> keys)
+                internal TerminalHead(ReminderSnapshotV2 snapshot,HashSet<string> keys,bool allRoots)
                 {
                     foreach(var row in snapshot.Records)
                     {
                         string key=row.Collection+"\n"+row.RecordId;
                         // Keep occurrence tombstones too, so absence and
                         // contradictory later-slot actions cannot be faked.
-                        if(row.Collection!="reminder_occurrences"&&!keys.Contains(key)) continue;
+                        if(row.Collection!="reminder_occurrences"&&!allRoots&&!keys.Contains(key)) continue;
                         List<ReminderSyncEnvelope> rows;
                         if(!Records.TryGetValue(key,out rows))
                             Records.Add(key,rows=new List<ReminderSyncEnvelope>());
@@ -654,13 +657,111 @@ namespace AppShelf
             internal bool InspectingTerminalQueue { get { return terminalPending.Count!=0; } }
             internal void ObserveTerminalHead(ReminderSnapshotV2 snapshot)
             {
-                if(!InspectingTerminalQueue) return;
+                if(!InspectingTerminalQueue&&!historicalCloud) return;
                 if(snapshot.Version==3&&snapshot.Gate.Phase!="active")
                 {
-                    terminalPending.Clear(); terminalHeads.Clear();
+                    terminalPending.Clear(); terminalHeads.Clear(); historicalCloud=false;
                     return;
                 }
-                terminalHeads.Add(new TerminalHead(snapshot,terminalKeys));
+                terminalHeads.Add(new TerminalHead(snapshot,terminalKeys,historicalCloud));
+            }
+            // A current one-off may have been rescheduled or converted from a series.
+            // A previously applied old terminal must not block the new anchor, but a
+            // newer Lamport counter alone proves nothing about a competing open action.
+            internal bool HistoricalCloudProof(ReminderSyncEnvelope winner,ReminderSyncEnvelope settledRoot,
+                Dictionary<string,List<ReminderSyncEnvelope>> inventory)
+            {
+                if(!InspectingHistoricalCloud||winner==null||winner.SchemaVersion!=1||settledRoot==null||settledRoot.Payload==null) return false;
+                var action=ReminderSlotAction.Decode(winner);
+                var rule=ReminderSyncPayload.DecodeSeries(settledRoot);
+                DateTime original,effective,anchor;
+                if(!PastTerminal(action)||rule.IsInbox||rule.Repeat!="once"||rule.ScheduleEpoch!=action.ScheduleEpoch||
+                    !ReminderStore.TryParse(action.Original,out original)||!ReminderStore.TryParse(action.Effective??action.Original,out effective)||
+                    !ReminderStore.TryParse(rule.DueLocal,out anchor)||original>=anchor||effective>=anchor) return false;
+                string schedule=Revisions(settledRoot,rule)[1];
+                foreach(var head in terminalHeads)
+                {
+                    List<ReminderSyncEnvelope> roots,slots;
+                    if(!head.Records.TryGetValue("reminders\n"+action.Series,out roots)||
+                        !head.Records.TryGetValue(winner.Collection+"\n"+winner.RecordId,out slots)) return false;
+                    bool derived;
+                    var merged=Merge(roots,out derived);
+                    if(merged==null||merged.Payload==null) return false;
+                    var peer=ReminderSyncPayload.DecodeSeries(merged);
+                    if(!Equal(rule,peer,1)||rule.Active!=peer.Active||schedule!=Revisions(merged,peer)[1]||
+                        !winner.SameEnvelope(Latest(slots))) return false;
+                    foreach(var competing in slots)
+                    {
+                        var prior=ReminderSlotAction.Decode(competing);
+                        if(prior==null||prior.GenerationKey!=action.GenerationKey) return false;
+                        if(ReminderSlotAction.Same(prior,action)) continue;
+                        if(!SqliteReminderStore.IsCausallyBefore(competing.Counter,competing.DeviceId,winner,inventory,null)) return false;
+                    }
+                }
+                return true;
+            }
+            internal bool HistoricalReplanProof(ReminderSyncEnvelope previousRoot,ReminderSyncEnvelope nextRoot,
+                ReminderSyncEnvelope winner,Dictionary<string,List<ReminderSyncEnvelope>> inventory)
+            {
+                if(!InspectingHistoricalCloud||winner==null||winner.SchemaVersion!=1||previousRoot==null||previousRoot.Payload==null||
+                    nextRoot==null||nextRoot.Payload==null) return false;
+                var action=ReminderSlotAction.Decode(winner);
+                var before=ReminderSyncPayload.DecodeSeries(previousRoot);
+                var next=ReminderSyncPayload.DecodeSeries(nextRoot);
+                DateTime nextDue;
+                if(!PastTerminal(action)||before.Repeat!="once"||next.Repeat!="once"||before.IsInbox||next.IsInbox||
+                    before.ScheduleEpoch!=null||next.ScheduleEpoch!=null||before.DueLocal!=action.Original||
+                    !ReminderStore.TryParse(next.DueLocal,out nextDue)||nextDue<=DateTime.Now) return false;
+                string oldSchedule=Revisions(previousRoot,before)[1],newSchedule=Revisions(nextRoot,next)[1];
+                if(Compare(newSchedule,oldSchedule)<=0) return false;
+                bool containsNew=false;
+                foreach(var head in terminalHeads)
+                {
+                    List<ReminderSyncEnvelope> roots,slots;
+                    if(!head.Records.TryGetValue("reminders\n"+action.Series,out roots)||
+                        !head.Records.TryGetValue(winner.Collection+"\n"+winner.RecordId,out slots)||
+                        !winner.SameEnvelope(Latest(slots))) return false;
+                    bool derived;
+                    var merged=Merge(roots,out derived);
+                    if(merged==null||merged.Payload==null) return false;
+                    var peer=ReminderSyncPayload.DecodeSeries(merged); string stamp=Revisions(merged,peer)[1];
+                    if(stamp==newSchedule&&Equal(next,peer,1)&&next.Active==peer.Active) containsNew=true;
+                    else if(stamp!=oldSchedule||!Equal(before,peer,1)||before.Active!=peer.Active) return false;
+                    foreach(var competing in slots)
+                    {
+                        var prior=ReminderSlotAction.Decode(competing);
+                        if(prior==null||prior.GenerationKey!=action.GenerationKey||
+                            (!ReminderSlotAction.Same(prior,action)&&
+                             !SqliteReminderStore.IsCausallyBefore(competing.Counter,competing.DeviceId,winner,inventory,null))) return false;
+                    }
+                }
+                return containsNew;
+            }
+            internal bool HasHistoricalCloudCandidate(IEnumerable<ReminderSyncEnvelope> records)
+            {
+                if(!InspectingHistoricalCloud) return false;
+                var anchors=new Dictionary<string,DateTime>(StringComparer.Ordinal);
+                foreach(var row in records)
+                {
+                    if(row.Collection!="reminders"||row.Payload==null) continue;
+                    var rule=ReminderSyncPayload.DecodeSeries(row);
+                    DateTime anchor;
+                    if(rule.Repeat=="once"&&!rule.IsInbox&&rule.ScheduleEpoch==null&&ReminderStore.TryParse(rule.DueLocal,out anchor))
+                    {
+                        DateTime prior;
+                        if(!anchors.TryGetValue(row.RecordId,out prior)||anchor>prior) anchors[row.RecordId]=anchor;
+                    }
+                }
+                foreach(var row in records)
+                {
+                    if(row.Collection!="reminder_occurrences"||row.SchemaVersion!=1) continue;
+                    var action=ReminderSlotAction.Decode(row);
+                    DateTime anchor,slot;
+                    if(PastTerminal(action)&&anchors.TryGetValue(action.Series,out anchor)&&
+                        ReminderStore.TryParse(action.Original,out slot)&&slot<anchor) return true;
+                }
+                historicalCloud=false;
+                return false;
             }
             private bool CommonLaterClosure(ReminderSlotAction action,ReminderSyncSeries rule)
             {
@@ -3368,7 +3469,10 @@ namespace AppShelf
             if(terminalPassSettled&&data["phase"]=="active"&&!data.ContainsKey("target")&&!data.ContainsKey("retire")&&
                 (inboxMarker==null||(inboxMarker.Sequence==2&&data.ContainsKey("inbox.activeVerified")&&
                     data["inbox.activeVerified"]=="true")))
+            {
                 views.PrepareTerminalQueue(pending);
+                views.PrepareHistoricalCloud();
+            }
             bool refreshed=false;
             foreach(var head in heads.Values) if(!data.ContainsKey(head)) refreshed=true;
             List<ReminderSyncEnvelope> rows;
@@ -3394,7 +3498,8 @@ namespace AppShelf
             var held=new HashSet<string>(StringComparer.Ordinal);
             foreach(var item in pending) held.Add(item.RecordId);
             ReminderTransferMetrics.Emit("merge",0);
-            if(inboxMarker!=null||views.InspectingTerminalQueue)
+            bool hasHistoricalCloud=views.HasHistoricalCloudCandidate(rows);
+            if(inboxMarker!=null||views.InspectingTerminalQueue||hasHistoricalCloud)
             {
                 Dictionary<string,string> checkedHeads;
                 var check=CheckInboxGate(folder,data,out checkedHeads,true);
@@ -5404,7 +5509,7 @@ namespace AppShelf
 
         private static void MergeSlots(ReminderSqlConnection db,ReminderDocument doc,ReminderSqlSyncJournal journal,
             Dictionary<string,List<ReminderSyncEnvelope>> groups,ReminderSyncApplyResult result,
-            IList<ReminderSyncEnvelope> pending)
+            IList<ReminderSyncEnvelope> pending,ReminderFieldMerge.Views views)
         {
             const string collection="reminder_occurrences";
             var roots=new Dictionary<string,ReminderItem>(StringComparer.Ordinal);
@@ -5500,6 +5605,28 @@ namespace AppShelf
                     journal.FindConflict(id)==null&&journal.FindConflict(identity.Series)==null&&
                     journal.FindSeriesConflict(identity.Series)==null&&
                     IsPastClosedLocalAction(row,local)) continue;
+                // The exact accepted terminal baseline and all current heads must
+                // prove the old one-off closure. Never acknowledge or discard a
+                // pending/ambiguous action, delete a cloud record or modify a row.
+                if(views!=null&&remote!=null&&remote.SameEnvelope(baseline)&&incoming!=null&&
+                    local==null&&row==null&&!ambiguous.Contains(id)&&!pendingIds.Contains(id)&&!pendingIds.Contains(identity.Series)&&
+                    series!=null&&series.Payload!=null&&roots.TryGetValue(identity.Series,out root)&&
+                    root.Repeat=="once"&&!root.SyncLocalOnly&&!root.AwaitingRestoreCheck&&!InboxHeld(db,root.Id)&&
+                    root.ScheduleEpoch==identity.ScheduleEpoch&&!ReminderStore.IsInbox(root)&&
+                    !doc.Reminders.Exists(child=>child.ParentId==root.Id&&(child.OriginalDueLocal==identity.Original||child.DueLocal==identity.Original))&&
+                    journal.FindConflict(id)==null&&journal.FindConflict(identity.Series)==null&&
+                    journal.FindSeriesConflict(id)==null&&journal.FindSeriesConflict(identity.Series)==null&&
+                    views.HistoricalCloudProof(remote,series,groups))
+                {
+                    // Compare the actual authoritative series projection, not its
+                    // delivery cursor. The accepted old record remains in history.
+                    var rule=ReminderSyncPayload.DecodeSeries(series);
+                    string anchor=root.SyncAnchorLocal??root.DueLocal;
+                    if(ReminderStore.IsValid(root)&&root.ExplicitlyActive.HasValue&&root.ExplicitlyActive.Value==rule.Active&&
+                        root.Title==rule.Title&&root.Favorite==rule.Favorite&&root.DueLocal==anchor&&
+                        (root.OriginalDueLocal==null||root.OriginalDueLocal==anchor)&&
+                        SameWireSchedule(root,rule.ToLocalCandidate())) continue;
+                }
                 DateTime original;
                 if(series==null||series.Payload==null||!roots.TryGetValue(identity.Series,out root)||root.SyncLocalOnly||
                     !ReminderStore.TryParse(identity.Original,out original)||
@@ -5576,7 +5703,7 @@ namespace AppShelf
         // Walks the immutable origin chain from a remote revision back to the
         // candidate ancestor. Legacy revisions without an origin stop the walk;
         // they can never be proven sequential.
-        private static bool IsCausallyBefore(long counter,string device,ReminderSyncEnvelope descendant,
+        internal static bool IsCausallyBefore(long counter,string device,ReminderSyncEnvelope descendant,
             Dictionary<string,List<ReminderSyncEnvelope>> groups,ReminderSyncEnvelope ours)
         {
             if(descendant==null) return false;
@@ -5679,6 +5806,38 @@ namespace AppShelf
             return held;
         }
 
+        // A closed previous one-off can receive a new future rule only when
+        // its old terminal delivery is already exact and causally settled on
+        // every verified head. Merely delivered/consumed is NOT completion.
+        private static bool CanReplanClosedRoot(ReminderSqlConnection db,ReminderDocument doc,ReminderSqlSyncJournal journal,
+            ReminderSyncEnvelope previous,ReminderSyncEnvelope next,IList<ReminderSyncEnvelope> pending,
+            ReminderFieldMerge.Views views,Dictionary<string,List<ReminderSyncEnvelope>> groups)
+        {
+            if(views==null||!views.InspectingHistoricalCloud||previous==null||previous.Payload==null||next==null||next.Payload==null) return false;
+            var root=doc.Reminders.Find(row=>row.Id==next.RecordId&&String.IsNullOrEmpty(row.ParentId));
+            if(root==null||root.Repeat!="once"||!ReminderStore.IsTaskClosed(root)||root.PendingAlert||root.SyncLocalOnly||
+                root.AwaitingRestoreCheck||InboxHeld(db,root.Id)||!root.ExplicitlyActive.HasValue||
+                journal.FindConflict(root.Id)!=null||journal.FindSeriesConflict(root.Id)!=null||
+                HasUnfinishedOccurrence(doc,root.Id)) return false;
+            var rule=ReminderSyncPayload.DecodeSeries(previous);
+            if(!SameWireSchedule(root,rule.ToLocalCandidate())||root.ExplicitlyActive.Value!=rule.Active) return false;
+            DateTime original;
+            if(!ReminderStore.TryParse(root.OriginalDueLocal??root.SyncAnchorLocal??root.DueLocal,out original)||
+                original.Second!=0||rule.DueLocal!=ReminderStore.ToValue(original)) return false;
+            var action=ReminderSlotAction.Project(root,root,original);
+            if(!ReminderFieldMerge.Views.PastTerminal(action)||journal.FindConflict(action.Id)!=null||
+                journal.FindSeriesConflict(action.Id)!=null) return false;
+            foreach(var queued in pending)
+            {
+                if(queued.RecordId==root.Id||queued.RecordId==action.Id) return false;
+                var slot=queued.Collection=="reminder_occurrences"?ReminderSlotAction.Decode(queued):null;
+                if(slot!=null&&slot.Series==root.Id) return false;
+            }
+            var winner=journal.Current("reminder_occurrences",action.Id);
+            if(!ReminderSlotAction.Same(action,ReminderSlotAction.Decode(winner))) return false;
+            return views.HistoricalReplanProof(previous,next,winner,groups);
+        }
+
         internal ReminderSyncApplyResult ApplyRemoteSeries(IEnumerable<ReminderSyncEnvelope> records,string spaceId,
             ReminderFieldMerge.Views views=null)
         {
@@ -5739,6 +5898,7 @@ namespace AppShelf
                     bool derived;
                     entry=ReminderFieldMerge.Merge(group,out derived);
                     bool changed=false;
+                    bool safeReplan=CanReplanClosedRoot(db,current,journal,local,entry,fullPending,views,groups);
                     try
                     {
                         if(entry.Payload==null&&before.ContainsKey(entry.RecordId))
@@ -5756,12 +5916,12 @@ namespace AppShelf
                         }
                         if(derived)
                         {
-                            changed=MergeRemoteSeries(current,entry,result);
+                            changed=MergeRemoteSeries(current,entry,result,false,safeReplan);
                             journal.RecordLocal(entry.Collection,entry.RecordId,entry.Payload);
                             if(changed) result.Applied++;
                         }
                         else if(journal.ApplyRemote(entry,delegate {
-                            changed=MergeRemoteSeries(current,entry,result,views!=null);
+                            changed=MergeRemoteSeries(current,entry,result,views!=null,safeReplan);
                         })) { if(changed) result.Applied++; }
                     }
                     catch(ReminderSyncConflictException conflict)
@@ -5771,7 +5931,7 @@ namespace AppShelf
                     }
                 }
                 var checkedPending=ReconcileHistoricalQueue(db,current,journal,result,pending,views);
-                MergeSlots(db,current,journal,groups,result,checkedPending);
+                MergeSlots(db,current,journal,groups,result,checkedPending,views);
                 // First-sync confirmation imports schedules before occurrences.
                 // Never arm a restored row in that gap or after an incomplete pass.
                 if(result.SkippedOccurrences==0&&result.Conflicts.Count==0)
@@ -6390,7 +6550,7 @@ namespace AppShelf
         }
 
         private static bool MergeRemoteSeries(ReminderDocument document,ReminderSyncEnvelope entry,
-            ReminderSyncApplyResult result,bool reviewed=false)
+            ReminderSyncApplyResult result,bool reviewed=false,bool safeReplan=false)
         {
             int root=-1;
             for(int i=0;i<document.Reminders.Count;i++)
@@ -6427,8 +6587,8 @@ namespace AppShelf
             if(!String.IsNullOrEmpty(existing.ParentId))
                 throw new ReminderSyncConflictException("occurrence","Remote series conflicts with a local occurrence.");
             bool sameSchedule=SameWireSchedule(existing,candidate);
-            if(!sameSchedule&&(ReminderStore.HasRecordedOccurrence(existing,DateTime.Now)||
-                ReminderSyncSeries.IsLocalOnly(existing)||
+            if(!sameSchedule&&(!safeReplan&&(ReminderStore.HasRecordedOccurrence(existing,DateTime.Now)||
+                ReminderSyncSeries.IsLocalOnly(existing))||
                 (existing.ExcludedSlots!=null&&existing.ExcludedSlots.Length!=0)))
                 throw new ReminderSyncConflictException("schedule","Remote schedule change conflicts with local occurrence actions.");
             // Closed history is not part of the series state and must survive a

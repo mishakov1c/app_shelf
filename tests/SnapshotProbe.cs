@@ -677,6 +677,155 @@ internal static class SnapshotProbe
         Check(!views.InspectingTerminalQueue,"stale/explicit generation entered legacy retirement");
         Console.WriteLine("PASS incomplete/shared-proof/contradictory/current-day/pending-chain/pending-root/nonterminal/stale-epoch negatives preserve existing safety");
     }
+
+    private static void HistoricalCloudClosures()
+    {
+        foreach(bool active in new[]{false,true})
+        {
+            var label=active?"active":"legacy";
+            root=new Cloud{Child=new Cloud()};
+            string path=Path.Combine(dir,"cloud-closed-"+label+".sqlite");
+            DateTime anchor=DateTime.Today.AddDays(2).AddHours(9);
+            var doc=new ReminderDocument();
+            doc.Reminders.Add(new ReminderItem{Id="synthetic-once",Title="Synthetic current schedule",Repeat="once",Active=true,
+                ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor)});
+            SqliteReminderStore.Create(path,doc);
+            var db=new SqliteReminderStore(path); var client=new ReminderSyncClient(db,root);
+            client.ConfirmFirstSync(client.PrepareFirstSync(path+".backup")); client.Synchronize();
+            var peer=Join("cloud-closed-peer-"+label,false); var other=new ReminderSyncClient(peer,root);
+            client.Synchronize(); other.Synchronize();
+            if(active)
+            {
+                client.PrepareInboxActivation(); other.Synchronize();
+                client.MarkInboxReady(); other.MarkInboxReady(); client.ActivateInbox();
+                other.Synchronize(); client.Synchronize();
+                Check(db.CanEditInbox()&&peer.CanEditInbox(),"cloud historical fixture gate");
+            }
+            string space=db.ReadSyncBinding();
+            var winners=new List<ReminderSyncEnvelope>();
+            var records=new List<ReminderSyncEnvelope>();
+            for(int i=0;i<5;i++)
+            {
+                DateTime slot=DateTime.Today.AddDays(-8+i).AddHours(9);
+                var open=TerminalAction("synthetic-once",slot,i==2?"moved":"snoozed");
+                var prior=RemoteTerminal(open,100+i*10); prior.DeviceId="cloud-history-author-a";
+                var terminal=TerminalAction("synthetic-once",slot,"skipped");
+                // Three exact causal resolutions, one sole terminal, and one
+                // missing intermediate ancestor retained as unresolved.
+                if(i!=3)
+                {
+                    records.Add(prior);
+                    terminal.BaseDevice=i==0?"cloud-history-author-b":prior.DeviceId;
+                    terminal.BaseCounter=(i==0?prior.Counter+1:prior.Counter).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                var winner=RemoteTerminal(terminal,prior.Counter+5); winner.DeviceId="cloud-history-author-b";
+                records.Add(winner); winners.Add(winner);
+            }
+            using(var sql=new ReminderSqlConnection(path,2))
+            {
+                sql.Exec("BEGIN IMMEDIATE;"); var journal=new ReminderSqlSyncJournal(sql);
+                foreach(var winner in winners) journal.ApplyRemote(winner,delegate {});
+                sql.Exec("COMMIT;");
+            }
+            var state=db.LoadSnapshots(space);
+            var peerState=peer.LoadSnapshots(space);
+            var heads=root.Child.Files.ToList().Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).ToList();
+            Check(heads.Count==2,"historical cloud fixture heads");
+            foreach(var pair in heads)
+            {
+                var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+                var updated=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,old.Records.Concat(records).ToList());
+                updated.Version=old.Version; updated.Gate=old.Gate;
+                string raw=updated.Encode(),name=updated.Name(raw);
+                root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);
+                state.Remove(pair.Key); state[name]=raw;
+                if(state["own"]==pair.Key) state["own"]=name;
+                peerState.Remove(pair.Key); peerState[name]=raw;
+                if(peerState["own"]==pair.Key) peerState["own"]=name;
+            }
+            db.SaveSnapshots(state,null); peer.SaveSnapshots(peerState,null);
+            var before=Read(db);
+            var result=client.Synchronize();
+            Check(result.SkippedOccurrences==1&&result.ConflictCount==0&&result.PendingCount==0&&result.Applied==0&&
+                ReminderInitialSeriesSync.SameDocument(before,Read(db)),
+                "confirmed old cloud terminals weren't separated from a missing causal chain");
+            using(var sql=new ReminderSqlConnection(path,2))
+            {
+                sql.Exec("BEGIN IMMEDIATE;"); var journal=new ReminderSqlSyncJournal(sql);
+                foreach(var winner in winners)
+                    Check(winner.SameEnvelope(journal.Current(winner.Collection,winner.RecordId)),"historical cloud baseline rewritten");
+                sql.Exec("COMMIT;");
+            }
+            db=new SqliteReminderStore(path); client=new ReminderSyncClient(db,root);
+            result=client.Synchronize();
+            Check(result.SkippedOccurrences==1&&result.PendingCount==0&&ReminderInitialSeriesSync.SameDocument(before,Read(db)),
+                "historical cloud classification not restart stable");
+            // No durable prior terminal on a new device: never silently
+            // classify an invalid incoming old action as already accepted.
+            result=other.Synchronize();
+            Check(result.SkippedOccurrences>=1,"missing baseline allowed historical suppression");
+            // An incomplete listing must fail closed; no deletion/acknowledgment.
+            var victim=root.Child.Files.First(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).Key;
+            root.Child.DelayedListing=root.Child.Files.Keys.Where(k=>k!=victim).ToList();
+            Fails(delegate { client.Synchronize(); });
+            Check(db.PendingChangeCount()==0&&ReminderInitialSeriesSync.SameDocument(before,Read(db)),
+                "missing inventory changed local reminders");
+            root.Child.DelayedListing=null;
+            Console.WriteLine("PASS {0}: five pre-anchor cloud terminal winners, four proved already accepted, missing causal chain remains, no domain or journal deletion, restart and missing head safe",label);
+        }
+    }
+
+    private static void ClosedRootReplan()
+    {
+        foreach(bool reverse in new[]{false,true})
+        {
+            root=new Cloud{Child=new Cloud()};
+            string label=reverse?"reverse":"forward";
+            DateTime oldDue=DateTime.Today.AddDays(-2).AddHours(9), nextDue=DateTime.Today.AddDays(2).AddHours(9);
+            string path=Path.Combine(dir,"closed-replan-"+label+".sqlite");
+            var seed=new ReminderDocument();
+            foreach(string id in new[]{"settled-closed","delivery-open"})
+                seed.Reminders.Add(new ReminderItem{Id=id,Title="Synthetic replan",Repeat="once",Active=true,
+                    ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(oldDue)});
+            SqliteReminderStore.Create(path,seed);
+            var a=new SqliteReminderStore(path); var ca=new ReminderSyncClient(a,root);
+            ca.ConfirmFirstSync(ca.PrepareFirstSync(path+".backup")); ca.Synchronize();
+            var b=Join("closed-replan-peer-"+label,false); var cb=new ReminderSyncClient(b,root);
+            ca.Synchronize(); cb.Synchronize();
+            var local=reverse?b:a; var remote=reverse?a:b; var lc=reverse?cb:ca; var rc=reverse?ca:cb;
+            var closed=Read(local);
+            var terminal=closed.Reminders.Single(row=>row.Id=="settled-closed");
+            terminal.Active=false; terminal.TaskCompleted=false; terminal.TaskSkipped=true; terminal.SkipReason="manual";
+            terminal.OnceDeliveryConsumed=true; terminal.OriginalDueLocal=terminal.DueLocal;
+            local.Save(closed);
+            lc.Synchronize(); rc.Synchronize(); lc.Synchronize(); rc.Synchronize();
+            Check(local.PendingChangeCount()==0&&remote.PendingChangeCount()==0,"terminal replan fixture did not settle");
+            // An unrelated unconfirmed delivery must continue to conflict.
+            var pending=Read(local); var open=pending.Reminders.Single(row=>row.Id=="delivery-open");
+            open.Active=false; open.PendingAlert=true; open.TaskCompleted=false; open.OnceDeliveryConsumed=true;
+            local.Save(pending);
+            var edited=Read(remote);
+            for(int i=0;i<edited.Reminders.Count;i++)
+            {
+                var old=edited.Reminders[i];
+                if(old.Id!="settled-closed"&&old.Id!="delivery-open") continue;
+                edited.Reminders[i]=new ReminderItem{Id=old.Id,Title=old.Title,Repeat="once",Active=true,
+                    ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(nextDue)};
+            }
+            remote.Save(edited); rc.Synchronize();
+            var result=lc.Synchronize();
+            var after=Read(local);
+            var accepted=after.Reminders.Single(row=>row.Id=="settled-closed");
+            var held=after.Reminders.Single(row=>row.Id=="delivery-open");
+            Check(accepted.Active&&accepted.DueLocal==ReminderStore.ToValue(nextDue)&&
+                !ReminderStore.IsTaskClosed(accepted)&&!accepted.PendingAlert,
+                "proved terminal previous one-off blocked future replan");
+            Check(held.PendingAlert&&held.DueLocal==ReminderStore.ToValue(oldDue)&&result.ConflictCount>=1,
+                "unconfirmed delivery silently discarded");
+            Check(after.Reminders.Count==2,"replan duplicated reminder");
+            Console.WriteLine("PASS {0}: exact past terminal allows new same-ID future root, unconfirmed delivery stays conflicted",label);
+        }
+    }
     private static void Run()
     {
         dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
@@ -838,5 +987,7 @@ internal static class SnapshotProbe
         Migration();
         HistoricalLocalWarning();
         HistoricalQueueReconciliation();
+        HistoricalCloudClosures();
+        ClosedRootReplan();
     }
 }

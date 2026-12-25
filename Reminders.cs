@@ -5571,7 +5571,7 @@ namespace AppShelf
                 AddSelectedDaySkipMenuItem(menu, slot);
                 if (!recurring && EligibleForInbox(slot.Expected))
                     AddPlanMenuItem(menu, "to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
-                        delegate { if (!ReturnToInbox(slot.Expected)) ShowInboxMutationError(); });
+                        delegate { if (!ReturnToInbox(slot.Expected)) ShowInboxMutationError(slot.Expected); });
             }
             else if (today)
                 menu.Items.Add(new MenuItem { Header = UiLanguage.T("Сохранение недоступно", "Saving unavailable"), IsEnabled = false });
@@ -6790,13 +6790,15 @@ namespace AppShelf
             bool available = CanMutateInbox();
             _inboxInput.IsEnabled = available;
             _inboxAdd.IsEnabled = available && !String.IsNullOrWhiteSpace(_inboxInput.Text);
-            _inboxReadiness.Visibility = available ? Visibility.Collapsed : Visibility.Visible;
+            _inboxReadiness.Visibility = available || CanEditInboxGate() ? Visibility.Collapsed : Visibility.Visible;
             if (!available)
             {
                 _inboxError.Text = InboxBlockedMessage();
                 _inboxError.Visibility = Visibility.Visible;
             }
-            else if (_inboxError.Text == InboxBlockedMessage()) _inboxError.Visibility = Visibility.Collapsed;
+            else if (_inboxError.Text == InboxBlockedMessage() || _inboxError.Text == UiLanguage.T(
+                "Выполняется обмен. Дождитесь его завершения и повторите действие.", "Synchronizing. Wait for completion and try again."))
+                _inboxError.Visibility = Visibility.Collapsed;
         }
 
         private void ShowInboxReadiness()
@@ -6936,10 +6938,23 @@ namespace AppShelf
                 .Replace("Publication unsettled.",UiLanguage.T("Обмен не завершён.","Publication unsettled."));
         }
 
-        private void ShowInboxMutationError()
+        private void ShowInboxMutationError(ReminderItem expected=null)
         {
             string message = !CanMutateInbox() ? InboxBlockedMessage() :
                 UiLanguage.T("Не удалось сохранить изменение. Повторите действие.", "Could not save the change. Try again.");
+            if(expected!=null&&CanMutateInbox())
+            {
+                if(CurrentReminder(expected)==null) message=ChangedTaskMessage();
+                else if(ReminderStore.SupportsFirstMerge)
+                {
+                    try
+                    {
+                        string root=String.IsNullOrEmpty(expected.ParentId)?expected.Id:expected.ParentId;
+                        if(ReminderStore.WithSyncWriter(store=> { foreach(var row in store.ReadSyncConflicts()) if(row.SeriesId==root) return true; return false; }))
+                            message=UiLanguage.T("Сначала разрешите конфликт этого напоминания.","Resolve the conflict for this reminder first.");
+                    } catch(Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); }
+                }
+            }
             if (_reminderView == ReminderView.Inbox && _inboxError != null)
             {
                 _inboxError.Text = message;
@@ -7231,17 +7246,25 @@ namespace AppShelf
                 Favorite = previous.Favorite };
         }
 
-        private bool CanMutateInbox()
+        private bool CanEditInboxGate()
         {
-            if (!_remindersCanSave || _reminderDocument == null ||
-                Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0) return false;
+            if (!_remindersCanSave || _reminderDocument == null) return false;
             if (!ReminderStore.SupportsFirstMerge) return true;
             try { return ReminderStore.WithSyncWriter(store => store.CanEditInbox()); }
             catch (Exception error) { ConfigStore.Log(new IOException(SafeReminderSyncError(error))); return false; }
         }
 
+        private bool CanMutateInbox()
+        {
+            return Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0 && CanEditInboxGate();
+        }
+
         private string InboxBlockedMessage()
         {
+            if (!_remindersCanSave) return UiLanguage.T("Сохранение заблокировано из-за ошибки хранилища.", "Saving is blocked by a storage error.");
+            if (Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0)
+                return UiLanguage.T("Выполняется обмен. Дождитесь его завершения и повторите действие.",
+                    "Synchronizing. Wait for completion and try again.");
             return UiLanguage.T("Inbox недоступен. Завершите синхронизацию и убедитесь, что все устройства обновлены перед включением Inbox.",
                 "Inbox is unavailable. Finish synchronization and ensure all devices are updated before enabling Inbox.");
         }
@@ -7298,11 +7321,46 @@ namespace AppShelf
                     row.TaskCompleted == false && row.OnceDeliveryConsumed == true || row.SkipReason == "dayEnded");
         }
 
+        // Keep the one confirmed intent while the network pass owns the
+        // mutation boundary. A progress window has only a cancellation action;
+        // there is no second confirmation and no premature success.
+        private bool WaitForReminderExchange()
+        {
+            if (Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)==0) return true;
+            var dialog=NewReminderWindow(UiLanguage.T("Сохранение напоминания","Saving reminder"),390,160);
+            dialog.Owner=_remindersWindow??(Window)this;
+            dialog.SizeToContent=SizeToContent.Height; dialog.ResizeMode=ResizeMode.NoResize;
+            var body=new StackPanel{Margin=new Thickness(18)};
+            dialog.Content=body;
+            var note=Text(UiLanguage.T("Выполняется обмен. Изменение будет сохранено после его завершения.",
+                "Synchronizing. The change will be saved after sync."),13,PlanColors.Text);
+            note.TextWrapping=TextWrapping.Wrap; body.Children.Add(note);
+            var cancel=ActionButton(UiLanguage.T("Отмена","Cancel"),false); cancel.Margin=new Thickness(0,12,0,0);
+            body.Children.Add(cancel); cancel.Click+=delegate { dialog.Close(); };
+            var timer=new DispatcherTimer(DispatcherPriority.Background,dialog.Dispatcher){Interval=TimeSpan.FromMilliseconds(200)};
+            bool completed=false; DateTime until=DateTime.UtcNow.AddMinutes(2);
+            timer.Tick+=delegate
+            {
+                if(Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)==0)
+                { completed=true; dialog.Close(); }
+                else if(DateTime.UtcNow>=until)
+                {
+                    timer.Stop();
+                    note.Text=UiLanguage.T("Обмен ещё не завершён. Изменение не сохранено. Повторите действие позднее.",
+                        "Sync is still running. The change was not saved. Try again later.");
+                    cancel.Content=UiLanguage.T("Закрыть","Close");
+                }
+            };
+            dialog.Closed+=delegate { timer.Stop(); };
+            timer.Start(); dialog.ShowDialog(); return completed;
+        }
+
         private bool ReturnToInbox(ReminderItem expected)
         {
-            if (!CanMutateInbox() || !EligibleForInbox(expected) || CurrentReminder(expected) == null) return false;
-            if (!ConfirmReminderAction(_remindersWindow, UiLanguage.T("Перенести в Inbox? Срок и уведомление будут отменены.",
+            if (!CanEditInboxGate() || !EligibleForInbox(expected) || CurrentReminder(expected) == null) return false;
+            if (!ConfirmReminderAction(_remindersWindow, UiLanguage.T("Перенести в Inbox? Срок и уведомление будут сняты.",
                 "Move to Inbox? The due date and notification will be cancelled."), UiLanguage.T("В Inbox", "Move to Inbox"))) return true;
+            if (Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0 && !WaitForReminderExchange()) return true;
             var live = CurrentReminder(expected);
             if (live == null || !EligibleForInbox(live) || !CanMutateInbox()) return false;
             var pending = _reminderDocument.Stage();
@@ -7478,7 +7536,7 @@ namespace AppShelf
             menu.Items.Add(editAction);
             if (!disabled && EligibleForInbox(expected))
                 menu.Items.Add(ActiveReminderMenuItem("reminder-to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
-                    delegate { if (!ReturnToInbox(expected)) ShowInboxMutationError(); }));
+                    delegate { if (!ReturnToInbox(expected)) ShowInboxMutationError(expected); }));
             menu.Items.Add(toggle);
             menu.Items.Add(new Separator());
             menu.Items.Add(remove);
@@ -7923,7 +7981,13 @@ namespace AppShelf
             var footer = new Border { Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(0, 10, 0, 0),
                 BorderBrush = palette.Line, BorderThickness = new Thickness(0, 1, 0, 0) };
             var actions = new WrapPanel();
-            footer.Child = actions;
+            var footerStack = new StackPanel();
+            footer.Child = footerStack; footerStack.Children.Add(actions);
+            var deferredSaveStatus=Text("",12,palette.Secondary);
+            deferredSaveStatus.TextWrapping=TextWrapping.Wrap;
+            deferredSaveStatus.Margin=new Thickness(0,6,0,0);
+            deferredSaveStatus.Visibility=Visibility.Collapsed;
+            footerStack.Children.Add(deferredSaveStatus);
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
             Button save = ActionButton(UiLanguage.T("Сохранить", "Save"), true);
@@ -8243,7 +8307,7 @@ namespace AppShelf
                 scheduledChoice.Foreground = inboxMode ? palette.Secondary : palette.Accent;
                 inboxChoice.Background = inboxMode ? palette.Hover : palette.Surface;
                 inboxChoice.Foreground = inboxMode ? palette.Accent : palette.Secondary;
-                inboxChoice.IsEnabled = CanMutateInbox();
+                inboxChoice.IsEnabled = CanEditInboxGate();
                 inboxHint.Visibility = inboxMode || !inboxChoice.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
                 inboxHint.Text = !inboxChoice.IsEnabled ? InboxBlockedMessage() : expected != null && !initialInbox ?
                     UiLanguage.T("Срок и уведомление будут отменены.", "The due date and notification will be cancelled.") :
@@ -8255,7 +8319,7 @@ namespace AppShelf
                     string titleText = expected == null ? UiLanguage.T("Новое напоминание", "New reminder") : UiLanguage.T("Редактирование", "Edit reminder");
                     dialog.Title = "AppShelf — " + titleText; heading.Text = titleText;
                     status.Visibility = Visibility.Collapsed;
-                    clearError(); save.IsEnabled = CanMutateInbox();
+                    clearError(); save.IsEnabled = CanEditInboxGate();
                     if (String.IsNullOrWhiteSpace(title.Text))
                     {
                         if (submitting || showValidation) showError(titleError,title,UiLanguage.T("Введите название.", "Enter a title."),submitting);
@@ -8433,7 +8497,7 @@ namespace AppShelf
                 finally { refreshing = false; }
             };
             scheduledChoice.Click += delegate { inboxMode = false; refresh(); FitReminderEditor(dialog); };
-            inboxChoice.Click += delegate { if (CanMutateInbox()) { inboxMode = true; refresh(); FitReminderEditor(dialog); } };
+            inboxChoice.Click += delegate { if (CanEditInboxGate()) { inboxMode = true; refresh(); FitReminderEditor(dialog); } };
             repeat.SelectionChanged += delegate { refresh(); };
             repeatHours.SelectionChanged += delegate { refresh(); };
             quietFrom.SelectionChanged += delegate { refresh(); };
@@ -8514,8 +8578,51 @@ namespace AppShelf
                     new MouseButtonEventHandler(delegate(object sender, MouseButtonEventArgs e) { commitCalendarDate(e.OriginalSource as DependencyObject); }), true);
             };
             refresh();
-            bool saved = false, saving = false, cancelRequested = false;
-            cancel.Click += delegate { cancelRequested = true; dialog.Close(); };
+            bool saved = false, saving = false, cancelRequested = false, waitingForSync = false, inboxConversionConfirmed = false;
+            var saveRetry = new DispatcherTimer(DispatcherPriority.Background, dialog.Dispatcher) { Interval = TimeSpan.FromMilliseconds(200) };
+            DateTime waitUntil = DateTime.MinValue;
+            Action submit = null;
+            Action resumeDraft = delegate
+            {
+                saveRetry.Stop(); waitingForSync = false;
+                scroll.IsEnabled = true; save.IsEnabled = true;
+                save.Content = UiLanguage.T("Сохранить", "Save");
+                cancel.Content = UiLanguage.T("Отмена", "Cancel"); deferredSaveStatus.Visibility=Visibility.Collapsed;
+            };
+            Action deferSave = delegate
+            {
+                if (waitingForSync) return;
+                waitingForSync = true; waitUntil = DateTime.UtcNow.AddMinutes(2);
+                scroll.IsEnabled = false; save.IsEnabled = false;
+                save.Content = UiLanguage.T("Ожидание обмена…", "Waiting for sync…");
+                cancel.Content=UiLanguage.T("Отменить ожидание","Cancel wait");
+                deferredSaveStatus.Text=UiLanguage.T("Черновик сохранён в редакторе. Сохранение продолжится после обмена.",
+                    "Draft retained in the editor. Saving will continue after sync.");
+                deferredSaveStatus.Visibility=Visibility.Visible;
+                saveRetry.Start();
+            };
+            saveRetry.Tick += delegate
+            {
+                if (!dialog.IsLoaded || saved || cancelRequested) { saveRetry.Stop(); return; }
+                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) == 0)
+                {
+                    resumeDraft();
+                    // Background priority runs after the ordinary dispatcher
+                    // reload queued by the exchange. Revalidate target and draft.
+                    submit();
+                }
+                else if (DateTime.UtcNow >= waitUntil)
+                {
+                    resumeDraft(); inboxConversionConfirmed=false;
+                    showError(saveError,save,UiLanguage.T("Обмен ещё не завершён. Черновик сохранён в редакторе; повторите сохранение позже.",
+                        "Sync is still running. The draft remains in the editor; retry saving later."),true);
+                }
+            };
+            dialog.Closed += delegate { saveRetry.Stop(); };
+            cancel.Click += delegate {
+                if(waitingForSync){resumeDraft(); inboxConversionConfirmed=false; return;}
+                cancelRequested = true; dialog.Close();
+            };
             dialog.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (e.Key != Key.Escape || day.IsDropDownOpen || repeat.IsDropDownOpen ||
@@ -8531,17 +8638,25 @@ namespace AppShelf
                     UiLanguage.T("Закрыть редактор без сохранения изменений?", "Close the editor and discard your changes?"),
                     UiLanguage.T("Закрыть", "Discard"))) e.Cancel = true;
             };
-            save.Click += delegate
+            submit = delegate
             {
-                if (saved || saving) return;
+                if (saved || saving || waitingForSync) return;
                 showValidation = true;
+                if (Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0)
+                {
+                    // Validate before accepting any deferred intent. The draft
+                    // is frozen while waiting; no success is claimed yet.
+                    if (validate(true) != null) deferSave();
+                    return;
+                }
                 var edited = validate(true);
                 if (edited == null) return;
                 saving = true;
                 try
                 {
+                    var current = expected == null ? null : CurrentReminder(expected);
                     if (!_remindersCanSave || _reminderDocument == null ||
-                        (expected != null && (CurrentReminder(expected) != existing || !existing.SameState(expected) ||
+                        (expected != null && (current == null ||
                             _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id).Count != expectedChildren.Count ||
                             expectedChildren.Exists(x => CurrentReminder(x) == null))))
                     {
@@ -8549,12 +8664,10 @@ namespace AppShelf
                             "Reminder changed. Close and reopen the editor."), true);
                         return;
                     }
-                    if (Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0)
-                    {
-                        showError(saveError, save, UiLanguage.T("Дождитесь завершения обмена и повторите сохранение.",
-                            "Wait for sync to finish and save again."), true);
-                        return;
-                    }
+                    // Reload may replace the object graph for an unrelated edit.
+                    // CurrentReminder already compared the complete expected state.
+                    existing = current;
+                    if (Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0) { deferSave(); return; }
                     if (expected != null && ReminderStore.SupportsFirstMerge)
                     {
                         try
@@ -8585,24 +8698,35 @@ namespace AppShelf
                     {
                         if (!CanMutateInbox())
                         {
-                            showError(saveError,save,InboxBlockedMessage(),true);
+                            if(Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0) deferSave();
+                            else showError(saveError,save,InboxBlockedMessage(),true);
                             return;
                         }
                         if (ReminderStore.IsInbox(edited) && !initialInbox)
                         {
-                            if (expected != null && (!EligibleForInbox(expected) ||
-                                !ConfirmReminderAction(dialog,UiLanguage.T("Срок и уведомление будут отменены. Перенести в Inbox?",
-                                    "The due date and notification will be cancelled. Move to Inbox?"),UiLanguage.T("В Inbox","Move to Inbox"))))
-                                return;
-                            if (expected != null && CurrentReminder(expected)!=existing)
-                            { showError(saveError,save,ChangedTaskMessage(),true); return; }
+                            if (expected != null)
+                            {
+                                if (!EligibleForInbox(expected)) return;
+                                if (!inboxConversionConfirmed)
+                                {
+                                    if (!ConfirmReminderAction(dialog,UiLanguage.T("Перенести в Inbox? Срок и уведомление будут сняты.",
+                                        "Move to Inbox? The due date and notification will be cancelled."),UiLanguage.T("В Inbox","Move to Inbox"))) return;
+                                    inboxConversionConfirmed=true;
+                                }
+                                var live=CurrentReminder(expected);
+                                if (live==null||_reminderDocument.Reminders.FindAll(x=>x.ParentId==expected.Id).Count!=expectedChildren.Count||
+                                    expectedChildren.Exists(x=>CurrentReminder(x)==null))
+                                { inboxConversionConfirmed=false; showError(saveError,save,ChangedTaskMessage(),true); return; }
+                                existing=live;
+                                if(Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0) { deferSave(); return; }
+                            }
                             pending = _reminderDocument.Stage();
                             edited.InboxRank = RankForInboxInsertion(pending,null,OrderedInbox(pending).Count);
                         }
                         if (existing == null) pending.Reminders.Add(edited);
                         else pending.Reminders[pending.Reminders.IndexOf(existing)] = edited;
                         if (!CommitInboxDocument(pending))
-                        { showError(saveError,save,ChangedTaskMessage(),true); return; }
+                        { inboxConversionConfirmed=false; showError(saveError,save,ChangedTaskMessage(),true); return; }
                         saved = true; dialog.Close(); return;
                     }
                     bool restart = expected != null && edited.Id != expected.Id;
@@ -8631,8 +8755,9 @@ namespace AppShelf
                     RefreshReminderViewsAfterMutation();
                     dialog.Close();
                 }
-                finally { saving = false; }
+                finally { saving = false; if (!waitingForSync&&!saved) inboxConversionConfirmed=false; }
             };
+            save.Click += delegate { submit(); };
             dialog.Loaded += delegate { title.Focus(); title.CaretIndex = title.Text.Length; };
             dialog.ShowDialog();
         }

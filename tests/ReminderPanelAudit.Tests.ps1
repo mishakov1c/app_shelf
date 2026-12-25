@@ -3989,8 +3989,9 @@ public static partial class IndependentAudit
             Assert(!ReminderStore.IsInbox(scheduled)&&scheduled.Active&&scheduled.DueLocal==ReminderStore.ToValue(Now.Date.AddDays(1).AddHours(9))&&scheduled.ScheduleEpoch!=firstEpoch,"Assign did not retain ID or create new epoch");
             Assert(Live(w).Reminders.Count==2,"Schedule duplicated task");
             string scheduledEpoch=scheduled.ScheduleEpoch;
-            modal=delegate(Window d) { Click(Button(d,"В Inbox")); };
-            Assert((bool)Call(w,"ReturnToInbox",scheduled.Copy()),"Return to Inbox failed");
+            int menuConfirmations=0;
+            modal=delegate(Window d) { menuConfirmations++; Click(Button(d,"В Inbox")); };
+            Assert((bool)Call(w,"ReturnToInbox",scheduled.Copy())&&menuConfirmations==1,"Return to Inbox failed or asked twice");
             var returned=Live(w).Reminders.Single(x=>x.Id==id);
             Assert(ReminderStore.IsInbox(returned)&&returned.ScheduleEpoch!=firstEpoch&&returned.ScheduleEpoch!=scheduledEpoch,"Return did not preserve ID or rotate epoch");
             capture(list,"returned-dark");
@@ -4020,12 +4021,101 @@ public static partial class IndependentAudit
         }
         finally { modal=null; if(w!=null)w.Close(); Drain(); Now=previous; }
     }
+
+    private static void WaitAuditFrame(Func<bool> finished)
+    {
+        var frame=new DispatcherFrame(); DateTime until=DateTime.UtcNow.AddSeconds(5);
+        var timer=new DispatcherTimer(DispatcherPriority.ApplicationIdle){Interval=TimeSpan.FromMilliseconds(25)};
+        timer.Tick+=delegate { if(finished()||DateTime.UtcNow>=until) { timer.Stop(); frame.Continue=false; } };
+        timer.Start(); Dispatcher.PushFrame(frame); timer.Stop();
+        Assert(finished(),"Deferred save timed out");
+    }
+    private static void DeferredReminderEditor()
+    {
+        MainWindow w=Open();
+        var busy=typeof(MainWindow).GetField("_reminderSyncBusy",Private);
+        try
+        {
+            var a=Item("editor-a",true,"once",DateTime.Now.AddDays(3).Date.AddHours(10));
+            var b=Item("editor-b",true,"once",DateTime.Now.AddDays(3).Date.AddHours(11));
+            Live(w).Reminders.AddRange(new[]{a,b}); ReminderStore.Save(Live(w));
+            Call(w,"ShowRemindersWindow"); Drain();
+            // First independent save goes through the normal editor.
+            modal=delegate(Window editor) {
+                Controls<TextBox>(editor).Single(x=>x.Name=="ReminderTitle").Text="First saved";
+                Click(Button(editor,"Сохранить"));
+            };
+            Call(w,"ShowReminderEditor",a,null,false,false); Drain();
+            Assert(Live(w).Reminders.Single(x=>x.Id==a.Id).Title=="First saved","first independent edit failed");
+            // The next editor must retain its draft through a network-hold,
+            // and rebind to a new persisted graph when only the other row changed.
+            modal=delegate(Window editor) {
+                var title=Controls<TextBox>(editor).Single(x=>x.Name=="ReminderTitle");
+                title.Text="Second saved"; busy.SetValue(w,1); Click(Button(editor,"Сохранить"));
+                Assert(editor.IsVisible&&!title.IsEnabled&&Live(w).Reminders.Single(x=>x.Id==b.Id).Title!="Second saved",
+                    "busy editor prematurely claimed or persisted success");
+                Assert(Controls<Button>(editor).Any(x=>Convert.ToString(x.Content)=="Ожидание обмена…"),"busy save progress missing");
+                var doc=Live(w).Stage(); var other=doc.Reminders.FindIndex(x=>x.Id==a.Id);
+                var changed=doc.Reminders[other].Copy(); changed.Title="First peer update"; doc.Reminders[other]=changed;
+                ReminderStore.Save(doc); Call(w,"ReloadRemindersAfterCloudSync"); Drain();
+                busy.SetValue(w,0);
+                WaitAuditFrame(delegate { return !editor.IsVisible; });
+            };
+            Call(w,"ShowReminderEditor",Live(w).Reminders.Single(x=>x.Id==b.Id),null,false,false); Drain();
+            Assert(Live(w).Reminders.Single(x=>x.Id==a.Id).Title=="First peer update"&&
+                Live(w).Reminders.Single(x=>x.Id==b.Id).Title=="Second saved"&&Live(w).Reminders.Count==2,
+                "deferred independent editor overwrote peer data or duplicated rows");
+            // Actual target changed while waiting: retain the draft and reject.
+            modal=delegate(Window editor) {
+                var title=Controls<TextBox>(editor).Single(x=>x.Name=="ReminderTitle");
+                title.Text="Stale draft"; busy.SetValue(w,1); Click(Button(editor,"Сохранить"));
+                var doc=Live(w).Stage(); var index=doc.Reminders.FindIndex(x=>x.Id==b.Id);
+                var changed=doc.Reminders[index].Copy(); changed.Title="Second peer update"; doc.Reminders[index]=changed;
+                ReminderStore.Save(doc); Call(w,"ReloadRemindersAfterCloudSync"); Drain(); busy.SetValue(w,0);
+                WaitAuditFrame(delegate { return title.IsEnabled; });
+                Assert(editor.IsVisible&&title.Text=="Stale draft"&&
+                    Live(w).Reminders.Single(x=>x.Id==b.Id).Title=="Second peer update",
+                    "same-item conflict overwrote changed row or lost draft");
+                Click(Button(editor,"Отмена"));
+            };
+            Call(w,"ShowReminderEditor",Live(w).Reminders.Single(x=>x.Id==b.Id),null,false,false); Drain();
+            // Cancel waiting, not the editor or draft. No background save.
+            modal=delegate(Window editor) {
+                var title=Controls<TextBox>(editor).Single(x=>x.Name=="ReminderTitle");
+                title.Text="Cancelled wait draft"; busy.SetValue(w,1); Click(Button(editor,"Сохранить"));
+                Click(Button(editor,"Отменить ожидание"));
+                Assert(editor.IsVisible&&title.IsEnabled&&title.Text=="Cancelled wait draft","cancel wait discarded draft");
+                busy.SetValue(w,0); Drain();
+                Assert(Live(w).Reminders.Single(x=>x.Id==b.Id).Title=="Second peer update","cancelled wait saved itself");
+                Click(Button(editor,"Отмена"));
+            };
+            Call(w,"ShowReminderEditor",Live(w).Reminders.Single(x=>x.Id==b.Id),null,false,false); Drain();
+            // Confirm exactly once on the existing-item editor conversion.
+            int confirmations=0;
+            modal=delegate(Window editor) {
+                if(Controls<TextBox>(editor).Any(x=>x.Name=="ReminderTitle"))
+                {
+                    Click(Controls<Button>(editor).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-inbox-mode"));
+                    Click(Button(editor,"Сохранить"));
+                }
+                else { confirmations++; Click(Button(editor,"В Inbox")); }
+            };
+            var target=Live(w).Reminders.Single(x=>x.Id==b.Id);
+            Call(w,"ShowReminderEditor",target,null,false,false); Drain();
+            Assert(confirmations==1&&Live(w).Reminders.Count==2&&
+                ReminderStore.IsInbox(Live(w).Reminders.Single(x=>x.Id==b.Id)),
+                "editor conversion asked twice or did not preserve identity");
+        }
+        finally { busy.SetValue(w,0); modal=null; w.Close(); Drain(); }
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         FluentUi.Install(app);
         TodayCases();
         Case("REM-002 Inbox: native quick add, order, due conversion, backup, completion and editor", InboxNativeLifecycle);
+        Case("REM-002 deferred ordinary editor: independent reload, actual same-item change, one conversion confirmation", DeferredReminderEditor);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);
