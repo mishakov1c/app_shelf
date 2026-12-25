@@ -483,6 +483,21 @@ internal static class SnapshotProbe
         f.Client.Synchronize(); other.Synchronize();
         if(active)
         {
+            // The real readiness guard forbids currently due reminders.
+            // Keep the historical recurrence anchor but advance both local
+            // delivery cursors, as an already-settled real profile would.
+            foreach(var database in new[]{f.Db,peer})
+            {
+                var ready=Read(database);
+                foreach(var item in ready.Reminders)
+                {
+                    item.SyncAnchorLocal=ReminderStore.ToValue(f.Anchor);
+                    item.DueLocal=ReminderStore.ToValue(DateTime.Today.AddDays(2).AddHours(8));
+                }
+                database.Save(ready);
+                Check(database.PendingChangeCount()==0,"cursor-only fixture generated a series edit");
+            }
+            f.Client.Synchronize(); other.Synchronize();
             f.Client.PrepareInboxActivation(); other.Synchronize();
             f.Client.MarkInboxReady(); other.MarkInboxReady(); f.Client.ActivateInbox();
             other.Synchronize(); f.Client.Synchronize();
