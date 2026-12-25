@@ -1,0 +1,122 @@
+name: Exact beta3 to stable active-v3 Inbox profile upgrade (test-only)
+on:
+  push:
+    branches: [test/rem002-active-v3-stable-upgrade-isolated]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-active-upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact stable candidate parent and test-only paths
+        shell: pwsh
+        run: |
+          $candidate='d8b9bf7f2ebc858f574e9f3bbe3bb092a4de25c7'
+          if ((git rev-parse HEAD^) -ne $candidate) { throw 'Wrong exact candidate parent' }
+          $allowed=@('.github/workflows/build-windows.yml','.github/workflows/rem002-active-v3-upgrade.yml','tests/rem002-active-upgrade/ExportActiveInboxProfile.cs','tests/rem002-active-upgrade/ActiveInboxUpgradeProbe.cs') | Sort-Object
+          $actual=@(git diff --name-only $candidate HEAD) | Sort-Object
+          if (Compare-Object $actual $allowed) { throw 'Unexpected test-only paths' }
+      - uses: actions/checkout@v5
+        with:
+          ref: f5ef41052646d5e2ab2fa588cd5478d833104735
+          path: .beta3-source
+          persist-credentials: false
+      - name: Build actual beta3-source peer activation fixture; capture with published beta3 binary
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo=$PWD.Path
+          $oldSource=Join-Path $repo '.beta3-source'
+          if ((git -C $oldSource rev-parse HEAD) -ne 'f5ef41052646d5e2ab2fa588cd5478d833104735') { throw 'Incorrect beta3 source' }
+          $fx=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
+          $out=Join-Path $env:RUNNER_TEMP 'active-v3-exact-upgrade'
+          if(Test-Path -LiteralPath $out){throw 'Active fixture directory must be new'}
+          New-Item -ItemType Directory $out | Out-Null
+          $profile=Join-Path $out 'profile'
+          $line=Get-Content (Join-Path $oldSource 'Build-AppShelf.cmd') | Where-Object { $_ -like '"%CSC%"*' }
+          $inputs=foreach($m in [regex]::Matches($line,'/reference:"([^"]+)"|"([^"]+\.cs)"')){
+            if($m.Groups[1].Success){'/reference:'+$m.Groups[1].Value.Replace('%DOTNETDIR%',$fx)}
+            else{Join-Path $oldSource $m.Groups[2].Value}
+          }
+          $exportBin=Join-Path $env:RUNNER_TEMP ('active-v3-exporter-'+[Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory $exportBin | Out-Null
+          $exporter=Join-Path $exportBin 'ExportActiveProfile.exe'
+          & "$fx\csc.exe" /nologo /target:exe /main:InboxGoldenProbe "/out:$exporter" /reference:System.Web.Extensions.dll @inputs "$repo\tests\rem002-active-upgrade\ExportActiveInboxProfile.cs"
+          if($LASTEXITCODE -ne 0){throw 'Exact old source exporter compile failed'}
+          & $exporter $profile
+          if($LASTEXITCODE -ne 0){throw 'Actual beta3-source active profile creation failed'}
+          $previous=Join-Path $out 'previous'
+          New-Item -ItemType Directory $previous | Out-Null
+          $exe=Join-Path $previous 'AppShelf.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.42.0-beta.3/AppShelf.exe' -TimeoutSec 60 -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne '4faa50244098f256ee590e2e49295fbd1b6377eb78fe10a9426cfa97869e267a' -or
+              (Get-Item $exe).VersionInfo.ProductVersion -ne '2.42.0-beta.3') { throw 'Published beta3 identity mismatch' }
+          $process=Start-Process -FilePath $exe -WorkingDirectory $previous -ArgumentList ('--data-dir "'+$profile+'"') -PassThru
+          try {
+            $limit=[DateTime]::UtcNow.AddSeconds(30)
+            do{Start-Sleep -Milliseconds 250;$process.Refresh();if($process.HasExited){throw 'Beta3 exited before actual window'}}until(
+              ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -like 'AppShelf*') -or [DateTime]::UtcNow -ge $limit)
+            if($process.MainWindowHandle -eq [IntPtr]::Zero -or $process.MainWindowTitle -notlike 'AppShelf*' -or
+              !$process.CloseMainWindow() -or !$process.WaitForExit(15000) -or $process.ExitCode -ne 0){throw 'Beta3 actual startup failed'}
+          } finally {if(!$process.HasExited){$process.Kill();$process.WaitForExit()};$process.Dispose()}
+          $reader=Join-Path $previous 'ActiveInboxUpgradeProbe.exe'
+          & "$fx\csc.exe" /nologo /target:exe /warnaserror+ /codepage:65001 "/out:$reader" "/r:$exe" /r:System.Runtime.Serialization.dll /r:System.Xml.dll /r:System.Xaml.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\PresentationFramework.dll" "$repo\tests\rem002-active-upgrade\ActiveInboxUpgradeProbe.cs"
+          if($LASTEXITCODE -ne 0){throw 'Previous actual binary reader compile failed'}
+          & $reader capture $profile (Join-Path $out 'active-before.txt')
+          if($LASTEXITCODE -ne 0){throw 'Previous exact binary failed active capture'}
+      - name: Wait for exact stable candidate CI artifact and verify actual in-place upgrade
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $candidate='d8b9bf7f2ebc858f574e9f3bbe3bb092a4de25c7'
+          $runId='51760503328'
+          $limit=[DateTime]::UtcNow.AddMinutes(30)
+          do{
+            $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" | ConvertFrom-Json
+            if($LASTEXITCODE -ne 0 -or $run.head_sha -ne $candidate -or $run.path -ne '.github/workflows/build-windows.yml'){throw 'Wrong exact full CI run'}
+            if($run.status -eq 'completed'){break}
+            Start-Sleep -Seconds 20
+          }until([DateTime]::UtcNow -ge $limit)
+          if($run.status -ne 'completed' -or $run.conclusion -ne 'success'){throw 'Full stable candidate CI is not verified green'}
+          $jobs=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId/jobs" | ConvertFrom-Json
+          $job=@($jobs.jobs | Where-Object {$_.name -eq 'build' -and $_.conclusion -eq 'success'})
+          if($LASTEXITCODE -ne 0 -or $job.Count -ne 1){throw 'Exact build job missing'}
+          $text=gh run view $runId --job $job[0].id --log | Out-String
+          $match=[regex]::Match($text,"Upgrade verification commit $candidate; compiled candidate SHA256 ([0-9A-Fa-f]{64})")
+          if($LASTEXITCODE -ne 0 -or !$match.Success){throw 'Exact upgrade executable SHA256 missing'}
+          $expected=$match.Groups[1].Value
+          $artifacts=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId/artifacts" | ConvertFrom-Json
+          $artifact=@($artifacts.artifacts | Where-Object {$_.name -eq "AppShelf-$candidate" -and !$_.expired})
+          if($LASTEXITCODE -ne 0 -or $artifact.Count -ne 1 -or $artifact[0].workflow_run.head_sha -ne $candidate -or
+            $artifact[0].digest -notmatch '^sha256:[0-9a-f]{64}$'){throw 'Exact candidate artifact metadata missing'}
+          $out=Join-Path $env:RUNNER_TEMP 'active-v3-exact-upgrade'
+          $next=Join-Path $out 'candidate'
+          gh run download $runId --name "AppShelf-$candidate" --dir $next
+          if($LASTEXITCODE -ne 0){throw 'Exact stable artifact download failed'}
+          $profile=Join-Path $out 'profile';$exe=Join-Path $next 'AppShelf.exe'
+          if((Get-FileHash $exe -Algorithm SHA256).Hash -ne $expected -or (Get-Item $exe).VersionInfo.ProductVersion -ne '2.42.0'){
+            throw 'Exact tested stable binary identity differs'
+          }
+          $process=Start-Process -FilePath $exe -WorkingDirectory $next -ArgumentList ('--data-dir "'+$profile+'"') -PassThru
+          try {
+            $limit=[DateTime]::UtcNow.AddSeconds(30)
+            do{Start-Sleep -Milliseconds 250;$process.Refresh();if($process.HasExited){throw 'Stable exited before actual window'}}until(
+              ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -like 'AppShelf*') -or [DateTime]::UtcNow -ge $limit)
+            if($process.MainWindowHandle -eq [IntPtr]::Zero -or $process.MainWindowTitle -notlike 'AppShelf*' -or
+              !$process.CloseMainWindow() -or !$process.WaitForExit(15000) -or $process.ExitCode -ne 0){throw 'Stable actual startup failed'}
+          } finally {if(!$process.HasExited){$process.Kill();$process.WaitForExit()};$process.Dispose()}
+          $repo=$PWD.Path;$fx=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319'
+          $reader=Join-Path $next 'ActiveInboxUpgradeProbe.exe'
+          & "$fx\csc.exe" /nologo /target:exe /warnaserror+ /codepage:65001 "/out:$reader" "/r:$exe" /r:System.Runtime.Serialization.dll /r:System.Xml.dll /r:System.Xaml.dll "/r:$fx\WPF\WindowsBase.dll" "/r:$fx\WPF\PresentationCore.dll" "/r:$fx\WPF\PresentationFramework.dll" "$repo\tests\rem002-active-upgrade\ActiveInboxUpgradeProbe.cs"
+          if($LASTEXITCODE -ne 0){throw 'Candidate exact binary reader compile failed'}
+          & $reader verify $profile (Join-Path $out 'active-before.txt')
+          if($LASTEXITCODE -ne 0){throw 'Actual stable executable did not preserve active v3 profile'}
+          Write-Host "PASS exact published beta3 -> stable 2.42.0 active-v3 in-place; immutable queue, binding, active gate, cached heads and Inbox state; stable SHA256 $expected"

@@ -2,6 +2,7 @@ name: Build Windows application
 
 on:
   push:
+    branches-ignore: ['test/rem002-active-v3-stable-upgrade-isolated']
   pull_request:
   workflow_dispatch:
 
