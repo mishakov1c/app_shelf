@@ -2110,8 +2110,8 @@ public static partial class IndependentAudit
             AssertWidgetToday(w,card,0,0);
             for(int i=0;i<5;i++)doc.Reminders.Add(Item("dc-current-"+i,true,"once",day.AddHours(10).AddMinutes(i)));
             var todayLate=Item("dc-today-late",true,"once",day.AddHours(7));doc.Reminders.Add(todayLate);
-            var carried=Item("dc-carry-2",false,"once",day.AddDays(-2).AddHours(12));
-            carried.TaskSkipped=true;carried.TaskCompleted=false;carried.SkipReason="dayEnded";doc.Reminders.Add(carried);
+            var earlierCarry=Item("dc-carry-2",false,"once",day.AddDays(-2).AddHours(12));
+            earlierCarry.TaskSkipped=true;earlierCarry.TaskCompleted=false;earlierCarry.SkipReason="dayEnded";doc.Reminders.Add(earlierCarry);
             refresh();AssertWidgetToday(w,card,7,2);capture("reminder-widget-dc1-ordinary");
             // Exact row selection through the actual widget, not a guessed index.
             var row=Controls<Grid>(card).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row"&&
