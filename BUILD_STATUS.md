@@ -5,7 +5,7 @@
 
 | Компонент | Активная попытка | Последний завершённый запуск | История |
 |---|---|---|---|
-| AppShelf — beta | — | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51632400612) · release-beta: AppShelf 2.42.0-beta.1 · 2026-12-24 17:14 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
+| AppShelf — beta | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/51709859013) · release-beta: AppShelf 2.42.0-beta.2 · 2026-12-25 02:31 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51632400612) · release-beta: AppShelf 2.42.0-beta.1 · 2026-12-24 17:14 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — stable | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка main | — | — | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
 | AppShelf — сборка разработки | [🟡 Выполняется](https://github.com/mishakov1c/app_shelf/actions/runs/51709424919) · test: run full regression advance settled active-gate fixture cursors · 2026-12-25 02:27 UTC | [🟢 Успешно](https://github.com/mishakov1c/app_shelf/actions/runs/51702921076) · test: run full regression advance settled active-gate fixture cursors · 2026-12-25 01:36 UTC | [Actions](https://github.com/mishakov1c/app_shelf/actions) |
