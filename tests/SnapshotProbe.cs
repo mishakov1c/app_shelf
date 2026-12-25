@@ -1064,20 +1064,27 @@ internal static class SnapshotProbe
                 var rejected=cb.ResolveSeriesConflict(seriesId,false,shown.RemoteObject,shown);
                 Check(rejected.Status=="stale"&&Read(b).Reminders.Single(r=>r.Id==seriesId).Repeat=="daily","stale screen overwrote new local schedule");
                 shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==seriesId);
-                var before=Read(b);var pending=b.ReadPendingChanges(Int32.MaxValue).ToList();
-                var victim=root.Child.Files.First(p=>!ReminderSnapshotV2.Decode(b.ReadSyncBinding(),p.Key,p.Value).Control).Key;
-                root.Child.DelayedListing=root.Child.Files.Keys.Where(k=>k!=victim).ToList();
-                bool refused=false;
-                try
+                // A missing head in active v3 deliberately sets the sticky
+                // recovery gate (covered by existing gate/migration tests).
+                // Test refusal + ordinary retry here in legacy snapshots,
+                // and keep the active v3 positive decision fixture separate.
+                if(!active)
                 {
-                    var rejectedInventory=cb.ResolveSeriesConflict(seriesId,false,shown.RemoteObject,shown);
-                    refused=rejectedInventory.Status!="resolved";
+                    var before=Read(b);var pending=b.ReadPendingChanges(Int32.MaxValue).ToList();
+                    var victim=root.Child.Files.First(p=>!ReminderSnapshotV2.Decode(b.ReadSyncBinding(),p.Key,p.Value).Control).Key;
+                    root.Child.DelayedListing=root.Child.Files.Keys.Where(k=>k!=victim).ToList();
+                    bool refused=false;
+                    try
+                    {
+                        var rejectedInventory=cb.ResolveSeriesConflict(seriesId,false,shown.RemoteObject,shown);
+                        refused=rejectedInventory.Status!="resolved";
+                    }
+                    catch(IOException) { refused=true; }
+                    catch(InvalidDataException) { refused=true; }
+                    finally { root.Child.DelayedListing=null; }
+                    Check(refused&&ReminderInitialSeriesSync.SameDocument(before,Read(b))&&pending.All(e=>b.ReadPendingChanges(Int32.MaxValue).Any(p=>p.SameEnvelope(e))),"incomplete decision lost domain or pending data");
+                    cb.Synchronize();shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==seriesId);
                 }
-                catch(IOException) { refused=true; }
-                catch(InvalidDataException) { refused=true; }
-                finally { root.Child.DelayedListing=null; }
-                Check(refused&&ReminderInitialSeriesSync.SameDocument(before,Read(b))&&pending.All(e=>b.ReadPendingChanges(Int32.MaxValue).Any(p=>p.SameEnvelope(e))),"incomplete decision lost domain or pending data");
-                cb.Synchronize();shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==seriesId);
             }
             var resolution=cb.ResolveSeriesConflict(seriesId,keepLocal,shown.RemoteObject,shown);
             Check(resolution.Status=="resolved","explicit known series choice rejected: "+resolution.Status);
