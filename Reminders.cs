@@ -5501,7 +5501,8 @@ namespace AppShelf
 
         private void OpenPlanSnooze(PlanSlot slot, Button button)
         {
-            var menu = ReminderPlanMenu();
+            CloudPalette compactPalette = button.ContextMenu == null ? null : button.ContextMenu.Tag as CloudPalette;
+            var menu = ReminderPlanMenu(compactPalette);
             DateTime now = DateTime.Now;
             foreach (int minutes in PlanIntervals())
             {
@@ -5517,8 +5518,9 @@ namespace AppShelf
                 });
             }
             if (menu.Items.Count == 0) { ShowPlanFailure(slot); return; }
-            menu.PlacementTarget = button;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.PlacementTarget = compactPalette == null ? button : (button.Parent as FrameworkElement ?? button);
+            menu.Placement = compactPalette == null ? System.Windows.Controls.Primitives.PlacementMode.Bottom :
+                System.Windows.Controls.Primitives.PlacementMode.Right;
             menu.IsOpen = true;
         }
 
@@ -5703,7 +5705,24 @@ namespace AppShelf
             if (compact) menu.Tag = palette;
             if (today)
             {
-                menu.Items.Add(PlanMenuHeading(description, true, palette));
+                if (compact)
+                {
+                    var heading = PlanMenuHeading(slot.Expected.Title, true, palette);
+                    var labels = new StackPanel();
+                    var title = (TextBlock)heading.Header; heading.Header = null;
+                    labels.Children.Add(title);
+                    string repeat = slot.Parent != null ? ReminderStore.RepeatLabel(slot.Parent) :
+                        slot.Expected.Repeat != "once" ? ReminderStore.RepeatLabel(slot.Expected) :
+                        recurring ? UiLanguage.T("Срабатывание серии", "Series occurrence") :
+                        UiLanguage.T("Без повтора", "No repeat");
+                    var subtitle = Text(slot.Due.ToString("dd.MM.yyyy, HH:mm", CultureInfo.InvariantCulture) +
+                        " · " + repeat, 11, palette.Secondary);
+                    subtitle.TextWrapping = TextWrapping.Wrap; subtitle.MaxWidth = 300;
+                    labels.Children.Add(subtitle);
+                    heading.Header = labels;
+                    menu.Items.Add(heading);
+                }
+                else menu.Items.Add(PlanMenuHeading(description, true, palette));
                 menu.Items.Add(PlanMenuHeading(UiLanguage.T("Срабатывание", "Occurrence"), false, palette));
             }
             bool writable = CanMovePlanSlot(slot, now);
@@ -5712,9 +5731,18 @@ namespace AppShelf
             {
                 AddPlanMenuItem(menu, "complete", UiLanguage.T("Выполнить дело", "Complete task"),
                     delegate { ApplyPlanMenuAction(slot, "complete", compact); });
-                if (HasPlanInterval(slot, now))
+                if (compact || HasPlanInterval(slot, now))
+                {
                     AddPlanMenuItem(menu, "snooze", UiLanguage.T("Отложить", "Snooze"),
                         delegate { OpenPlanSnooze(slot, more); });
+                    if (compact)
+                    {
+                        var snooze = (MenuItem)menu.Items[menu.Items.Count - 1];
+                        Action refreshSnooze = delegate { snooze.Visibility =
+                            HasPlanInterval(slot, DateTime.Now) ? Visibility.Visible : Visibility.Collapsed; };
+                        refreshSnooze(); menu.Opened += delegate { refreshSnooze(); };
+                    }
+                }
                 AddPlanMenuItem(menu, "move", today ? UiLanguage.T("Перенести…", "Move…") :
                     recurring ? UiLanguage.T("Перенести это срабатывание", "Reschedule this occurrence")
                               : UiLanguage.T("Перенести напоминание", "Reschedule reminder"),
@@ -5759,8 +5787,9 @@ namespace AppShelf
             more.ContextMenu = menu;
             more.Click += delegate
             {
-                menu.PlacementTarget = more;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.PlacementTarget = compact ? (more.Parent as FrameworkElement ?? more) : more;
+                menu.Placement = compact ? System.Windows.Controls.Primitives.PlacementMode.Right :
+                    System.Windows.Controls.Primitives.PlacementMode.Bottom;
                 menu.IsOpen = true;
             };
             menu.Closed += delegate

@@ -5004,7 +5004,7 @@ namespace AppShelf
                     title.Template = FlatReminderLink(false);
                     title.BorderThickness = new Thickness(0); title.Background = Brushes.Transparent;
                     title.HorizontalContentAlignment = HorizontalAlignment.Left; title.MinHeight = 23;
-                    title.Content = new TextBlock { Text = label, Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis,
+                    title.Content = new TextBlock { Text = label.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' '), Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis,
                         FontSize = 12, TextWrapping = TextWrapping.NoWrap };
                     string description = time.Text + " · " + label;
                     string tooltip = CompactPlanHint(slot, description);
