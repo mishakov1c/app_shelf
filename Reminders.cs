@@ -9003,6 +9003,10 @@ namespace AppShelf
                 Background=palette.Back,Foreground=palette.Text,FontFamily=new FontFamily("Segoe UI"),UseLayoutRounding=true
             };
             FluentUi.PrepareWindow(dialog,dark,false); FluentUi.StyleReminderInputs(dialog,dark);
+            // PrepareWindow installs the common dark defaults. This dialog
+            // supplies its own two-theme palette, including the actual HWND
+            // background behind text, so apply it AFTER those defaults.
+            dialog.Background=palette.Back; dialog.Foreground=palette.Text;
             var root=new DockPanel {Margin=new Thickness(16)};
             dialog.Content=root;
             var footer=new StackPanel{Margin=new Thickness(0,10,0,0)};
@@ -9096,8 +9100,16 @@ namespace AppShelf
             list.SelectionChanged+=delegate { update(); };
             Action populate=delegate {
                 list.Items.Clear();
+                int index=0;
                 foreach(var row in _reminderSyncConflictRows)
-                    list.Items.Add(new ComboBoxItem{Content=ReminderConflictText.Title(row.Title),Tag=row});
+                {
+                    string full=ReminderConflictText.Title(row.Title);
+                    var elements=new StringInfo(full);
+                    string compact=elements.LengthInTextElements>32?elements.SubstringByTextElements(0,31)+"…":full;
+                    var item=new ComboBoxItem{Content=(++index).ToString()+". "+compact,Tag=row,ToolTip=full};
+                    System.Windows.Automation.AutomationProperties.SetName(item,full);
+                    list.Items.Add(item);
+                }
                 list.Visibility=list.Items.Count>1?Visibility.Visible:Visibility.Collapsed;
                 if(list.Items.Count>0) list.SelectedIndex=0;
                 else update();

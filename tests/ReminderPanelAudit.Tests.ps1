@@ -4110,6 +4110,116 @@ public static partial class IndependentAudit
     }
 
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ConflictNativeRect { public int Left,Top,Right,Bottom; }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ConflictNativePoint { public int X,Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hwnd,out ConflictNativeRect rect);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hwnd,out ConflictNativeRect rect);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr hwnd,ref ConflictNativePoint point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool PrintWindow(IntPtr hwnd,IntPtr dc,uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    private static double Luminance(Color color)
+    {
+        Func<byte,double> linear=delegate(byte value) {
+            double x=value/255.0;return x<=0.04045?x/12.92:Math.Pow((x+0.055)/1.055,2.4);
+        };
+        return 0.2126*linear(color.R)+0.7152*linear(color.G)+0.0722*linear(color.B);
+    }
+    private static double Contrast(Brush foreground,Brush background)
+    {
+        var fg=foreground as SolidColorBrush;var bg=background as SolidColorBrush;
+        Assert(fg!=null&&bg!=null,"Conflict theme needs actual solid text/background");
+        double a=Luminance(fg.Color),b=Luminance(bg.Color);
+        return (Math.Max(a,b)+0.05)/(Math.Min(a,b)+0.05);
+    }
+    private static void ConflictContrast(Window window,bool dark)
+    {
+        var palette=new MainWindow.CloudPalette(dark);
+        Assert(((SolidColorBrush)window.Background).Color==((SolidColorBrush)palette.Back).Color&&
+            ((SolidColorBrush)window.Foreground).Color==((SolidColorBrush)palette.Text).Color,
+            "Actual conflict HWND background/foreground diverge from theme palette");
+        Assert(Contrast(window.Foreground,window.Background)>=4.5,"Actual window text contrast below 4.5");
+        var cards=Controls<Border>(window).Where(x=>x.Child is StackPanel&&Controls<RadioButton>(x.Child).Count==1).ToList();
+        Assert(cards.Count==2,"Expected two distinct conflict cards for contrast check");
+        var cardTexts=new HashSet<TextBlock>();
+        foreach(var card in cards)
+        {
+            foreach(var text in Controls<TextBlock>(card))
+            {
+                cardTexts.Add(text);
+                if(!text.IsVisible) continue;
+                Assert(Contrast(text.Foreground,card.Background)>=4.5,"Card text contrast below 4.5: "+text.Text);
+                foreach(var run in text.Inlines.OfType<System.Windows.Documents.Run>())
+                    Assert(Contrast(run.Foreground??text.Foreground,card.Background)>=4.5,"Highlighted field contrast below 4.5: "+run.Text);
+            }
+            var radio=Controls<RadioButton>(card).Single();
+            if(radio.IsEnabled) Assert(Contrast(radio.Foreground,card.Background)>=4.5,"Choice heading contrast below 4.5");
+        }
+        foreach(var text in Controls<TextBlock>(window))
+            if(text.IsVisible&&!cardTexts.Contains(text)&&!String.IsNullOrWhiteSpace(text.Text))
+                Assert(Contrast(text.Foreground,window.Background)>=4.5,"Window heading/detail contrast below 4.5: "+text.Text);
+        var details=Controls<Expander>(window).Single();
+        Assert(Contrast(details.Foreground,window.Background)>=4.5,"Details disclosure contrast below 4.5");
+    }
+    // Native HWND capture includes the actual non-client title and border.
+    // No fabricated frame or color correction. The captured client corner
+    // must match the actual palette, otherwise capture evidence is rejected.
+    private static void NativeConflictPicture(Window window,string path,string name)
+    {
+        window.Activate();Drain();window.UpdateLayout();
+        IntPtr hwnd=new WindowInteropHelper(window).Handle;
+        ConflictNativeRect rect,client;
+        var origin=new ConflictNativePoint();
+        Assert(hwnd!=IntPtr.Zero&&GetWindowRect(hwnd,out rect)&&GetClientRect(hwnd,out client)&&ClientToScreen(hwnd,ref origin),
+            "Native conflict window bounds unavailable");
+        GetWindowRect(hwnd,out rect);GetClientRect(hwnd,out client);
+        int width=rect.Right-rect.Left,height=rect.Bottom-rect.Top;
+        int x=origin.X-rect.Left+6,y=origin.Y-rect.Top+6;
+        Assert(width>client.Right-client.Left&&height>client.Bottom-client.Top&&x>=0&&y>=0&&x<width&&y<height,
+            "Native conflict capture must include title/frame and valid client corner");
+        Color expected=((SolidColorBrush)window.Background).Color;
+        Func<System.Drawing.Bitmap,bool> matches=delegate(System.Drawing.Bitmap img) {
+            var pixel=img.GetPixel(x,y);
+            return Math.Abs(pixel.R-expected.R)<=8&&Math.Abs(pixel.G-expected.G)<=8&&Math.Abs(pixel.B-expected.B)<=8;
+        };
+        using(var bitmap=new System.Drawing.Bitmap(width,height,System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+        using(var graphics=System.Drawing.Graphics.FromImage(bitmap))
+        {
+            bool valid=false;
+            if(GetForegroundWindow()==hwnd)
+            {
+                try
+                {
+                    graphics.CopyFromScreen(rect.Left,rect.Top,0,0,new System.Drawing.Size(width,height));
+                    valid=matches(bitmap);
+                }
+                catch(System.ComponentModel.Win32Exception) { }
+            }
+            if(!valid)
+            {
+                IntPtr dc=graphics.GetHdc();
+                try { PrintWindow(hwnd,dc,2); }
+                finally { graphics.ReleaseHdc(dc); }
+                valid=matches(bitmap);
+            }
+            if(!valid)
+            {
+                IntPtr dc=graphics.GetHdc();
+                try { PrintWindow(hwnd,dc,0); }
+                finally { graphics.ReleaseHdc(dc); }
+                valid=matches(bitmap);
+            }
+            Assert(valid,"Native visible conflict screenshot background does not match actual theme; evidence rejected");
+            bitmap.Save(Path.Combine(path,name+"-native.png"),System.Drawing.Imaging.ImageFormat.Png);
+            Console.WriteLine("PASS native full-frame conflict capture "+name+" "+width+"x"+height+" client="+(client.Right-client.Left)+"x"+(client.Bottom-client.Top)+" background="+expected);
+        }
+    }
     private static void ConflictDialogEvidence()
     {
         MainWindow w=Open();
@@ -4143,6 +4253,7 @@ public static partial class IndependentAudit
                 if(String.IsNullOrEmpty(path))return;
                 Directory.CreateDirectory(path);d.UpdateLayout();
                 Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)d.Content),d.Background,path,"inbox-conflict-"+label);
+                NativeConflictPicture(d,path,"inbox-conflict-"+label);
             };
             foreach(bool dark in new[]{true,false})
             {
@@ -4153,11 +4264,16 @@ public static partial class IndependentAudit
                 var details=Controls<Expander>(dialog).Single();
                 Assert(!details.IsExpanded,"Technical detail disclosed by default");
                 Assert(HasTitle(dialog,local.Title),"Prominent affected reminder missing");
+                var selector=Controls<ComboBox>(dialog).Single();
+                Assert(selector.IsVisible&&selector.Items.Count==3&&Convert.ToString(((ComboBoxItem)selector.Items[0]).Content).Length<local.Title.Length,
+                    "Multiple selector must retain compact choices rather than duplicate full heading");
+                ConflictContrast(dialog,dark);
                 picture(dialog,dark?"dark-default":"light-default");
                 choices[0].IsChecked=true; Drain();
                 Assert(Button(dialog,"Применить").IsEnabled&&choices[1].IsChecked!=true,"Valid explicit choice not applied to UI");
+                ConflictContrast(dialog,dark);
                 picture(dialog,dark?"dark-selected":"light-selected");
-                details.IsExpanded=true; Drain();
+                details.IsExpanded=true; Drain(); ConflictContrast(dialog,dark);
                 picture(dialog,dark?"dark-details":"light-details");
                 var list=Controls<ComboBox>(dialog).Single();
                 list.SelectedIndex=1; Drain();
@@ -4165,6 +4281,7 @@ public static partial class IndependentAudit
                 Assert(choices.All(x=>!x.IsEnabled)&&!Button(dialog,"Применить").IsEnabled&&!details.IsExpanded,
                     "Unavailable choice or stale selection landed in new conflict");
                 Assert(Controls<TextBlock>(dialog).Any(x=>x.Text.Contains("подтверждённого облачного варианта")),"No unavailable-choice explanation");
+                ConflictContrast(dialog,dark);
                 picture(dialog,dark?"dark-unavailable":"light-unavailable");
                 list.SelectedIndex=2; Drain();
                 choices=Controls<RadioButton>(dialog);
@@ -4177,6 +4294,13 @@ public static partial class IndependentAudit
                 Assert(Button(dialog,"Решить позже").IsVisible&&Button(dialog,"Применить").IsVisible,"Footer clipped in compact conflict dialog");
                 picture(dialog,dark?"dark-compact-125":"light-compact-125");
                 dialog.Close(); dialog=null; Drain();
+                typeof(MainWindow).GetField("_reminderSyncConflictRows",Private).SetValue(w,new List<SqliteReminderStore.ReminderSyncConflictDisplay>{row});
+                dialog=(Window)Call(w,"CreateReminderConflictWindow",w,dark);dialog.Show();Drain();
+                Assert(Controls<ComboBox>(dialog).Single().Visibility==Visibility.Collapsed&&HasTitle(dialog,local.Title),
+                    "Single conflict must not show redundant title selector");
+                ConflictContrast(dialog,dark);picture(dialog,dark?"dark-single":"light-single");
+                dialog.Close();dialog=null;Drain();
+                typeof(MainWindow).GetField("_reminderSyncConflictRows",Private).SetValue(w,listing);
             }
         }
         finally { if(dialog!=null)dialog.Close();w.Close();Drain(); }
