@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.42.0.0")]
 [assembly: AssemblyFileVersion("2.42.0.0")]
-[assembly: AssemblyInformationalVersion("2.42.0-beta.3")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.42.0-beta.3")]
+[assembly: AssemblyInformationalVersion("2.42.0")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.42.0")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "В конфликтах обмена можно выбрать любую подтверждённую версию. Несовместимые с выбранным расписанием открытые срабатывания отменяются, выбранное старое перенесённое дело сохраняется отдельно. Восстановление удалённого напоминания создаёт одно новое синхронизируемое дело. Проверки актуальности и защита данных сохранены.")]
+    "Неделя: список и календарная сетка, раскрываемые группы дней, отдельная открытая просрочка. Inbox: дела без срока, быстрый ввод, ручной порядок и перенос в расписание с сохранением записи. Обмен проверяет готовность всех устройств и сохраняет данные; в конфликтах можно выбрать любую подтверждённую версию с защитой от дублей и повторных уведомлений. Оранжевая отметка на панели задач показывает открытую просрочку.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Choose either verified conflict version. Cancel open occurrences incompatible with the chosen schedule, or retain an explicitly selected moved occurrence as a separate reminder. Restoring a deleted reminder creates one synchronized successor. Freshness and data protection checks remain in place.")]
+    "Week: list and calendar grid, collapsible days, separate open overdue reminders. Inbox: undated tasks, quick entry, manual ordering and scheduling with the same record. Sync verifies device readiness and preserves data; choose either verified conflict version with duplicate and repeated-notification protection. The orange taskbar badge indicates open overdue reminders.")]
