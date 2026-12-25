@@ -5608,11 +5608,10 @@ namespace AppShelf
             ReminderSyncEnvelope remote,ReminderSyncEnvelope baseline,ReminderSlotAction local,ReminderItem row,
             IList<ReminderSyncEnvelope> pending,Dictionary<string,List<ReminderSyncEnvelope>> groups,string id)
         {
-            Func<string,bool> fail=delegate(string reason){ Console.WriteLine("BETA3-EXCLUDED "+id+" "+reason+" baseline="+(baseline==null?"-":baseline.Counter.ToString())+" remote="+(remote==null?"-":remote.Counter.ToString())); return false; };
-            if((journal.UsesSnapshots()&&(views==null||!views.VerifiedChoiceInventory))||series==null||series.Payload==null) return fail("F1");
+            if((journal.UsesSnapshots()&&(views==null||!views.VerifiedChoiceInventory))||series==null||series.Payload==null) return false;
             var rule=ReminderSyncPayload.DecodeSeries(series).ToLocalCandidate();
             var root=doc.Reminders.Find(x=>x.Id==series.RecordId&&String.IsNullOrEmpty(x.ParentId));
-            if(root==null||root.SyncLocalOnly||root.AwaitingRestoreCheck||!SameWireSchedule(root,rule)) return fail("F2");
+            if(root==null||root.SyncLocalOnly||root.AwaitingRestoreCheck||!SameWireSchedule(root,rule)) return false;
             var ours=ReminderSlotAction.Decode(baseline);
             var incoming=ReminderSlotAction.Decode(remote);
             // A current old closed action may still need its own upload.
@@ -5626,10 +5625,10 @@ namespace AppShelf
             var action=ReminderSlotAction.Decode(winner);
             if(!TerminalAction(action)||SlotBelongs(rule,action)||!action.HasOrigin||
                 action.Series!=series.RecordId||action.ScheduleEpoch!=rule.ScheduleEpoch||
-                (row!=null&&row.AwaitingRestoreCheck)) return fail("F3");
-            if(baseline!=null&&baseline.Payload==null&&!winner.SameEnvelope(baseline)) return fail("F4");
-            if(local!=null&&!ReminderSlotAction.Same(local,ours)&&!ReminderSlotAction.Same(local,action)) return fail("F5");
-            if(row!=null&&!ReminderStore.IsTaskClosed(row)&&local==null) return fail("F6");
+                (row!=null&&row.AwaitingRestoreCheck)) return false;
+            if(baseline!=null&&baseline.Payload==null&&!winner.SameEnvelope(baseline)) return false;
+            if(local!=null&&!ReminderSlotAction.Same(local,ours)&&!ReminderSlotAction.Same(local,action)) return false;
+            if(row!=null&&!ReminderStore.IsTaskClosed(row)&&local==null) return false;
             var history=new List<ReminderSyncEnvelope>();
             List<ReminderSyncEnvelope> visible;
             if(groups.TryGetValue("reminder_occurrences\n"+id,out visible)) history.AddRange(visible);
@@ -5640,16 +5639,16 @@ namespace AppShelf
             {
                 if(winner.SameEnvelope(rival)) continue;
                 var other=ReminderSlotAction.Decode(rival);
-                if(other==null||other.Series!=action.Series||other.ScheduleEpoch!=action.ScheduleEpoch) return fail("F7");
+                if(other==null||other.Series!=action.Series||other.ScheduleEpoch!=action.ScheduleEpoch) return false;
                 if(ReminderSlotAction.Same(other,action)) continue;
-                if(!IsCausallyBefore(rival.Counter,rival.DeviceId,winner,groups,baseline)) return fail("F8");
+                if(!IsCausallyBefore(rival.Counter,rival.DeviceId,winner,groups,baseline)) return false;
                 predecessor=true;
             }
             // A missing predecessor cannot be inferred from a higher counter.
             // Repeated passes after acknowledged terminal are allowed only when
             // the exact origin still appears or the exact terminal is accepted
             // in both the local journal and cloud (the causal reply is durable).
-            if(!predecessor&&(remote==null||baseline==null||!winner.SameEnvelope(remote)||!winner.SameEnvelope(baseline))) return fail("F9");
+            if(!predecessor&&(remote==null||baseline==null||!winner.SameEnvelope(remote)||!winner.SameEnvelope(baseline))) return false;
             if(queued.Count!=0)
             {
                 // A direct local edit to an already closed historical slot
@@ -5658,9 +5657,9 @@ namespace AppShelf
                 // reviewed explicit decision, can deliver this pending row.
                 bool closedOpen=history.Exists(e=>!TerminalAction(ReminderSlotAction.Decode(e))&&
                     IsCausallyBefore(e.Counter,e.DeviceId,winner,groups,baseline));
-                if(!closedOpen&&journal.SlotBase(id)==null) return fail("F10");
+                if(!closedOpen&&journal.SlotBase(id)==null) return false;
                 // Preserve newer/ambiguous local open intent; no fake receipt.
-                if(!winner.SameEnvelope(baseline)||queued.Exists(e=>!TerminalAction(ReminderSlotAction.Decode(e)))) return fail("F11");
+                if(!winner.SameEnvelope(baseline)||queued.Exists(e=>!TerminalAction(ReminderSlotAction.Decode(e)))) return false;
                 result.CheckedSlots.Add(id);
             }
             else if(remote!=null&&winner.SameEnvelope(remote)&&journal.ApplyRemote(remote,delegate {})) result.Applied++;
@@ -6947,7 +6946,7 @@ namespace AppShelf
                             else
                             {
                                 accepted=journal.RecordLocal("reminders",recordId,remote.Payload,true,true);
-                                journal.RememberBase(remote);
+                                if(journal.UsesSnapshots()) journal.RememberBase(remote);
                             }
                             var restored=ReminderSyncPayload.DecodeSeries(accepted).ToLocalCandidate();
                             restored.AwaitingRestoreCheck=true;
@@ -7040,7 +7039,7 @@ namespace AppShelf
                     journal.DeleteOutboxEntry("reminders",recordId);
                     journal.DeleteRecord("reminders",recordId);
                     var accepted=journal.RecordLocal("reminders",recordId,chosen,true,true);
-                    if(remote!=null&&remote.Payload!=null) journal.RememberBase(remote);
+                    if(journal.UsesSnapshots()&&remote!=null&&remote.Payload!=null) journal.RememberBase(remote);
                     var rule=ReminderSyncPayload.DecodeSeries(accepted).ToLocalCandidate();
                     // Keep compatible actions and all unrelated queue rows,
                     // close old incompatible ones only on this explicit decision.

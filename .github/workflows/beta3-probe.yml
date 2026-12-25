@@ -15,7 +15,7 @@ jobs:
       - name: Verify product parent
         shell: pwsh
         run: |
-          if ((git rev-parse HEAD^) -ne '2d0237a2e2e5fdc6647567c8cecfe4751facf57b') { throw 'Wrong candidate' }
+          if ((git rev-parse HEAD^) -ne 'c3f9246fb1fb16d13a0ae4201ebbc8d3843f880c') { throw 'Wrong candidate' }
       - name: Compile and run synthetic snapshot probe
         shell: powershell
         run: |
