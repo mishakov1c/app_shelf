@@ -3010,7 +3010,7 @@ public static partial class IndependentAudit
                 if(!String.IsNullOrEmpty(output))
                 {
                     Directory.CreateDirectory(output);
-                    Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)w.Content),w.Background,output,"anti-idle-footer-"+opacity);
+                    Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)w.Content),w.Background,output,"inbox-anti-idle-footer-"+opacity);
                 }
             }
             c.RdpKeepAwake=false; Call(w,"UpdateMonitorVisibility"); Drain();
