@@ -5,6 +5,6 @@ using System.Reflection;
 [assembly: AssemblyInformationalVersion("2.42.0-beta.2")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.42.0-beta.2")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Исправлена обработка старых закрытых срабатываний, способных оставлять очередь обмена незавершённой и блокировать включение Inbox. Сохраняются проверки совместимости и защита данных.")]
+    "Безопасная обработка подтверждённых старых закрытых срабатываний, ожидание синхронизации без потери черновика редактора и компактный выбор варианта при конфликте. Перенос в Inbox требует одного подтверждения. Проверки совместимости и защита данных сохранены.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Fix historical closed reminder actions that could leave synchronization pending and prevent Inbox activation. Compatibility and data protection checks remain in place.")]
+    "Safely reconcile proven historical closed actions, retain editor drafts while synchronization runs, and choose a version in a compact conflict dialog. Moving to Inbox needs one confirmation. Compatibility and data protection checks remain in place.")]

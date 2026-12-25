@@ -2021,6 +2021,131 @@ namespace AppShelf
             return UiLanguage.T("Оставить мой вариант","Keep mine");
         }
 
+        internal static string Unavailable(string code)
+        {
+            if(code=="queued-delete") return UiLanguage.T("Местное удаление пока нельзя подтвердить: другие устройства могут содержать открытые срабатывания.","Local deletion cannot yet be confirmed: other devices may have open occurrences.");
+            if(code=="cloud-unverified") return UiLanguage.T("Нет подтверждённого облачного варианта. Повторите обмен.","No verified cloud version. Synchronize and retry.");
+            if(code=="cloud-invalid") return UiLanguage.T("Облачный вариант не удалось прочитать. Повторите обмен.","The cloud version could not be read. Synchronize and retry.");
+            if(code=="series-unavailable"||code=="local-only") return UiLanguage.T("Связанное напоминание отсутствует или доступно только локально.","The related reminder is missing or local only.");
+            if(code=="schedule-outdated") return UiLanguage.T("Это срабатывание не относится к текущему расписанию.","This occurrence is outside the current schedule.");
+            if(code=="inbox-delete-local") return UiLanguage.T("Дело Inbox нельзя оставить только на одном устройстве при облачном удалении.","An Inbox task cannot remain local only after cloud deletion.");
+            return UiLanguage.T("Местный вариант больше недоступен. Повторите обмен.","The local version is no longer available. Synchronize and retry.");
+        }
+
+        private static ReminderSyncSeries DisplaySeries(SqliteReminderStore.ReminderSyncConflictDisplay row,bool local)
+        {
+            string payload=local?row.SeriesLocalPayload:row.SeriesRemotePayload;
+            if(payload==null) return null;
+            try
+            {
+                // Display may contain a previously validated derived merge of
+                // fields from both authors. The synthetic high envelope clock
+                // is for rendering ONLY; never used by the resolver or journal.
+                return ReminderSyncPayload.DecodeSeries(new ReminderSyncEnvelope {
+                    Collection="reminders",RecordId=row.RecordId,DeviceId="display-only",Counter=Int64.MaxValue,
+                    SchemaVersion=ReminderSqlSyncJournal.PayloadSchema(payload),Payload=payload },true);
+            }
+            catch(InvalidDataException) { return null; }
+            catch(System.Xml.XmlException) { return null; }
+            catch(SerializationException) { return null; }
+        }
+
+        internal sealed class ChoiceField
+        {
+            internal string Label,Local,Cloud;
+            internal ChoiceField(string label,string local,string cloud) { Label=label; Local=local; Cloud=cloud; }
+        }
+        private static string SeriesRepeat(ReminderSyncSeries value)
+        {
+            if(value.IsInbox) return UiLanguage.T("Без срока","No due date");
+            string repeat=RepeatText(value.Repeat);
+            if(value.Repeat=="hourly") repeat=String.Format(UiLanguage.T("Каждые {0} ч","Every {0} h"),value.HourInterval??1);
+            if(value.Repeat=="monthly"&&value.RepeatDay.HasValue)
+                repeat=String.Format(UiLanguage.T("Ежемесячно, {0} числа","Monthly, day {0}"),value.RepeatDay.Value);
+            if(value.Repeat=="yearly"&&value.RepeatDay.HasValue&&value.RepeatMonth.HasValue)
+                repeat=String.Format(UiLanguage.T("Ежегодно, {0:00}.{1:00}","Yearly, {0:00}.{1:00}"),value.RepeatDay.Value,value.RepeatMonth.Value);
+            if(value.Repeat=="weekdays") repeat=UiLanguage.T("По будням","Weekdays");
+            if(value.Repeat=="weekends") repeat=UiLanguage.T("По выходным","Weekends");
+            if(value.Repeat=="custom_weekdays"&&value.RepeatWeekdays.HasValue)
+            {
+                string[] names=UiLanguage.T("Пн,Вт,Ср,Чт,Пт,Сб,Вс","Mon,Tue,Wed,Thu,Fri,Sat,Sun").Split(',');
+                var days=new List<string>();
+                for(int i=0;i<7;i++) if((value.RepeatWeekdays.Value&(1<<i))!=0) days.Add(names[i]);
+                repeat=String.Join(", ",days);
+            }
+            return repeat;
+        }
+        private static string Quiet(ReminderSyncSeries value)
+        {
+            return value.QuietStartHour.HasValue&&value.QuietEndHour.HasValue
+                ? value.QuietStartHour.Value.ToString("00")+":00–"+value.QuietEndHour.Value.ToString("00")+":00"
+                : UiLanguage.T("Выключены","Off");
+        }
+        internal static IList<ChoiceField> ChoiceFields(SqliteReminderStore.ReminderSyncConflictDisplay row)
+        {
+            var fields=new List<ChoiceField>();
+            Action<string,string,string> add=delegate(string label,string local,string cloud)
+            { if(!String.Equals(local,cloud,StringComparison.Ordinal)) fields.Add(new ChoiceField(label,local,cloud)); };
+            if(row.Kind!="series")
+            {
+                add(UiLanguage.T("Действие","Action"),Action(row.LocalState,row.LocalEffective),Action(row.RemoteState,row.RemoteEffective));
+                if(fields.Count==0&&row.LocalEffective!=row.RemoteEffective)
+                    add(UiLanguage.T("Срок срабатывания","Occurrence due"),row.LocalEffective==null?"—":Slot(row.LocalEffective),
+                        row.RemoteEffective==null?"—":Slot(row.RemoteEffective));
+                if(fields.Count==0) fields.Add(new ChoiceField(UiLanguage.T("Состояние","State"),
+                    Action(row.LocalState,row.LocalEffective),Action(row.RemoteState,row.RemoteEffective)));
+                return fields;
+            }
+            var a=DisplaySeries(row,true); var b=DisplaySeries(row,false);
+            if(a==null||b==null)
+            {
+                string missing=UiLanguage.T("Недоступно","Unavailable");
+                string deleted=UiLanguage.T("Удалено","Deleted");
+                string current=UiLanguage.T("Сохранить напоминание","Keep reminder");
+                fields.Add(new ChoiceField(UiLanguage.T("Состояние","State"),
+                    a!=null?current:row.SeriesLocalPayload==null?deleted:missing,
+                    b!=null?current:row.SeriesRemotePayload==null?deleted:missing));
+                if(a!=null||b!=null) fields.Add(new ChoiceField(UiLanguage.T("Срок","Due"),
+                    a==null?"—":a.IsInbox?UiLanguage.T("Без срока","No due date"):Slot(a.DueLocal),
+                    b==null?"—":b.IsInbox?UiLanguage.T("Без срока","No due date"):Slot(b.DueLocal)));
+                return fields;
+            }
+            int mask=15;
+            if((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal))
+                if(!Int32.TryParse(row.SeriesKind.Substring(7),out mask)) mask=15;
+            if((mask&1)!=0) add(UiLanguage.T("Название","Title"),Title(a.Title),Title(b.Title));
+            if((mask&2)!=0)
+            {
+                add(UiLanguage.T("Тип","Type"),a.IsInbox?"Inbox":UiLanguage.T("Напоминание","Reminder"),b.IsInbox?"Inbox":UiLanguage.T("Напоминание","Reminder"));
+                add(UiLanguage.T("Срок","Due"),a.IsInbox?UiLanguage.T("Без срока","No due date"):Slot(a.DueLocal),
+                    b.IsInbox?UiLanguage.T("Без срока","No due date"):Slot(b.DueLocal));
+                add(UiLanguage.T("Повторение","Repeat"),SeriesRepeat(a),SeriesRepeat(b));
+                add(UiLanguage.T("Тихие часы","Quiet hours"),Quiet(a),Quiet(b));
+            }
+            if((mask&4)!=0) add(UiLanguage.T("Активность","Activity"),a.Active?UiLanguage.T("Включено","Enabled"):UiLanguage.T("Выключено","Disabled"),
+                b.Active?UiLanguage.T("Включено","Enabled"):UiLanguage.T("Выключено","Disabled"));
+            if(fields.Count==0) fields.Add(new ChoiceField(UiLanguage.T("Расписание","Schedule"),
+                a.IsInbox?"Inbox":Slot(a.DueLocal),b.IsInbox?"Inbox":Slot(b.DueLocal)));
+            return fields;
+        }
+        internal static string Explanation(SqliteReminderStore.ReminderSyncConflictDisplay row)
+        {
+            if(row.Kind!="series") return UiLanguage.T("Одно срабатывание изменено на двух устройствах. Выбранный вариант поступит на все устройства.","The same occurrence changed on two devices. The chosen version will sync to all devices.");
+            if(row.SeriesKind=="queued-delete"||row.SeriesKind=="queued-occurrence")
+                return UiLanguage.T("Удаление приостановлено. При выборе подтверждённого облачного варианта местное удаление будет отменено; более ранние правки останутся в очереди.","Deletion is on hold. Choosing the verified cloud version cancels local deletion; earlier edits remain queued.");
+            if(row.SeriesKind=="delete") return UiLanguage.T("Напоминание удалено в облаке. Местный вариант останется только на этом устройстве; принятие облака отменит его срабатывания.","The reminder was deleted in the cloud. Keeping local retains it on this device only; accepting cloud cancels its occurrences.");
+            if((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal)) return UiLanguage.T("Одно и то же свойство изменено на двух устройствах. Остальные изменения сохранятся.","Both devices changed the same property. Other changes are retained.");
+            return UiLanguage.T("Расписание изменено на другом устройстве. Облачный вариант отменит незавершённые срабатывания вне нового расписания.","The schedule was changed on another device. The cloud version cancels unfinished occurrences outside the new schedule.");
+        }
+        internal static string TechnicalDetails(SqliteReminderStore.ReminderSyncConflictDisplay row)
+        {
+            return UiLanguage.T("На этом устройстве: ","On this device: ")+(row.LocalDevice??Device(null))+" · "+row.LocalCounter+"\n"+
+                UiLanguage.T("Другое устройство: ","Other device: ")+(row.Device??Device(null))+" · "+row.RemoteCounter+"\n"+
+                UiLanguage.T("Обнаружено: ","Detected: ")+Detected(row.Detected)+"\n"+
+                (row.Kind=="series"?"":UiLanguage.T("Изменено здесь: ","Changed here: ")+Changed(row.LocalChanged)+"\n"+
+                    UiLanguage.T("Изменено в облаке: ","Changed in cloud: ")+Changed(row.RemoteChanged));
+        }
+
         private static string Common(SqliteReminderStore.ReminderSyncConflictDisplay row)
         {
             return UiLanguage.T("Другое устройство: ","Other device: ")+Device(row.Device)+"\n"+
@@ -8861,96 +8986,141 @@ namespace AppShelf
         private void ShowReminderConflictWindow(Window owner)
         {
             if (_reminderSyncConflictRows == null || _reminderSyncConflictRows.Count == 0) return;
-            Window dialog = NewReminderWindow(UiLanguage.T("Конфликты действий", "Action conflicts"), 620, 560);
-            dialog.Owner = owner;
-            DockPanel root = new DockPanel { Margin = new Thickness(18) };
-            dialog.Content = root;
-            StackPanel body = new StackPanel();
-            root.Children.Add(body);
-            TextBlock title = Text(UiLanguage.T("Конфликты действий", "Action conflicts"), 23, WhiteBrush);
-            title.FontWeight = FontWeights.Bold;
-            body.Children.Add(title);
-            TextBlock help = Text(UiLanguage.T(
-                "Одно срабатывание изменено на двух устройствах. Выбранный вариант поступит на все устройства.",
-                    "The same occurrence changed on two devices. The selected variant is sent to all devices."), 12, MutedBrush);
-            help.TextWrapping = TextWrapping.Wrap;
-            help.Margin = new Thickness(0, 6, 0, 12);
-            body.Children.Add(help);
+            CreateReminderConflictWindow(owner,CloudDarkTheme()).Show();
+        }
 
-            ListBox list = new ListBox { MinHeight = 120, MaxHeight = 220, Margin = new Thickness(0, 0, 0, 10) };
-            foreach (var row in _reminderSyncConflictRows)
-                list.Items.Add(new ListBoxItem {
-                    Content = ReminderConflictText.Title(row.Title) + " — " +
-                        (row.Kind=="series"
-                            ? ((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal)?UiLanguage.T("одновременные правки","concurrent edits"):row.SeriesKind!="schedule"
-                                ? UiLanguage.T("удаление","deletion")
-                                : UiLanguage.T("расписание","schedule"))
-                            : ReminderConflictText.Slot(row.Original)),
-                    Tag = row });
+        private Window CreateReminderConflictWindow(Window owner,bool dark)
+        {
+            var palette=new CloudPalette(dark);
+            Window dialog=new Window {
+                Title=UiLanguage.T("Конфликт синхронизации","Sync conflict"),Owner=owner??this,
+                Width=Math.Min(500,SystemParameters.WorkArea.Width), MinWidth=Math.Min(320,SystemParameters.WorkArea.Width),
+                MinHeight=230,MaxHeight=Math.Max(250,SystemParameters.WorkArea.Height-30),
+                SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+                Background=palette.Back,Foreground=palette.Text,FontFamily=new FontFamily("Segoe UI"),UseLayoutRounding=true
+            };
+            FluentUi.PrepareWindow(dialog,dark,false); FluentUi.StyleReminderInputs(dialog,dark);
+            var root=new DockPanel {Margin=new Thickness(16)};
+            dialog.Content=root;
+            var footer=new StackPanel{Margin=new Thickness(0,10,0,0)};
+            DockPanel.SetDock(footer,Dock.Bottom); root.Children.Add(footer);
+            var status=Text("",12,palette.Secondary); status.TextWrapping=TextWrapping.Wrap;
+            status.Visibility=Visibility.Collapsed; footer.Children.Add(status);
+            var buttons=new WrapPanel(); footer.Children.Add(buttons);
+            var apply=ActionButton(UiLanguage.T("Применить","Apply"),true);
+            apply.Background=apply.BorderBrush=palette.Accent; apply.Foreground=palette.AccentText;
+            apply.Margin=new Thickness(0,4,8,0); apply.MinHeight=36; apply.MinWidth=112; apply.IsEnabled=false;
+            var later=ActionButton(UiLanguage.T("Решить позже","Decide later"),false);
+            later.Background=palette.Surface; later.BorderBrush=palette.Line; later.Foreground=palette.Text;
+            later.Margin=new Thickness(0,4,0,0); later.MinHeight=36; later.MinWidth=112;
+            buttons.Children.Add(apply); buttons.Children.Add(later); later.Click+=delegate { dialog.Close(); };
+            var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+            FluentUi.StyleSettingsScroll(scroll); root.Children.Add(scroll);
+            var body=new StackPanel(); scroll.Content=body;
+            var heading=Text(UiLanguage.T("Выберите вариант","Choose a version"),16,palette.Text);
+            heading.FontWeight=FontWeights.SemiBold; body.Children.Add(heading);
+            var list=new ComboBox{Margin=new Thickness(0,6,0,0),MinHeight=34};
+            System.Windows.Automation.AutomationProperties.SetName(list,UiLanguage.T("Напоминания с конфликтами","Reminders with conflicts"));
             body.Children.Add(list);
-            TextBlock detail = Text("", 13, WhiteBrush);
-            detail.TextWrapping = TextWrapping.Wrap;
-            detail.Margin = new Thickness(0, 0, 0, 10);
-            body.Children.Add(detail);
-            TextBlock status = Text("", 12, MutedBrush);
-            status.TextWrapping = TextWrapping.Wrap;
-            status.Margin = new Thickness(0, 8, 0, 0);
-            body.Children.Add(status);
-
-            WrapPanel buttons = new WrapPanel();
-            body.Children.Add(buttons);
-            Button keep = ActionButton(UiLanguage.T("Оставить мой вариант", "Keep mine"), true);
-            keep.Margin = new Thickness(0, 0, 6, 6);
-            buttons.Children.Add(keep);
-            Button accept = ActionButton(UiLanguage.T("Принять облачный вариант", "Accept cloud"), false);
-            accept.Margin = new Thickness(0, 0, 6, 6);
-            buttons.Children.Add(accept);
-            Button later = ActionButton(UiLanguage.T("Решить позже", "Decide later"), false);
-            later.Margin = new Thickness(0, 0, 6, 6);
-            buttons.Children.Add(later);
-            later.Click += delegate { dialog.Close(); };
-
-            SqliteReminderStore.ReminderSyncConflictDisplay selected = null;
-            Action update = delegate {
-                var item = list.SelectedItem as ListBoxItem;
-                selected = item == null ? null : item.Tag as SqliteReminderStore.ReminderSyncConflictDisplay;
-                bool has = selected != null;
-                bool queued = has && (selected.SeriesKind == "queued-delete" || selected.SeriesKind == "queued-occurrence");
-                keep.IsEnabled = has && !queued;
-                accept.IsEnabled = has && (!queued ||
-                    (selected.SeriesKind == "queued-delete" && selected.SeriesRemotePayload != null));
-                if (selected != null) keep.Content = ReminderConflictText.KeepLabel(selected);
-                detail.Text = !has ? "" : selected.Kind=="series"
-                    ? ReminderConflictText.SeriesDetail(selected)
-                    : ReminderConflictText.OccurrenceDetail(selected);
+            var name=Text("",18,palette.Text); name.FontWeight=FontWeights.SemiBold; name.TextWrapping=TextWrapping.Wrap;
+            name.Margin=new Thickness(0,8,0,2); body.Children.Add(name);
+            var help=Text("",12,palette.Secondary); help.TextWrapping=TextWrapping.Wrap;
+            help.Margin=new Thickness(0,0,0,7); body.Children.Add(help);
+            var choices=new StackPanel(); body.Children.Add(choices);
+            string radioGroup="reminder-conflict-"+Guid.NewGuid().ToString("N");
+            RadioButton local=null,cloud=null;
+            SqliteReminderStore.ReminderSyncConflictDisplay selected=null;
+            bool appliedInProgress=false;
+            Action enable=delegate {
+                apply.IsEnabled=!appliedInProgress&&selected!=null&&
+                    (local!=null&&local.IsEnabled&&local.IsChecked==true||cloud!=null&&cloud.IsEnabled&&cloud.IsChecked==true);
             };
-            list.SelectionChanged += delegate { update(); };
-            keep.IsEnabled = false;
-            accept.IsEnabled = false;
-            if (list.Items.Count != 0) list.SelectedIndex = 0;
-            Action<string> finish = delegate(string message) {
-                status.Text = message;
-                RefreshReminderConflicts();
-                if (_reminderSyncConflictRows.Count == 0) dialog.Close();
-                else
+            Func<bool,IList<ReminderConflictText.ChoiceField>,RadioButton> buildChoice=delegate(bool mine,IList<ReminderConflictText.ChoiceField> fields)
+            {
+                string unavailable=mine?selected.LocalChoiceUnavailable:selected.RemoteChoiceUnavailable;
+                // Preserve existing queued-delete applicability even for an
+                // older display record; storage still enforces every guard.
+                bool queued=selected.SeriesKind=="queued-delete"||selected.SeriesKind=="queued-occurrence";
+                if(unavailable==null&&queued&&(mine||selected.SeriesKind!="queued-delete"||selected.SeriesRemotePayload==null))
+                    unavailable=mine?"queued-delete":"cloud-unverified";
+                string label=mine?UiLanguage.T("На этом устройстве","On this device"):UiLanguage.T("В облаке","In the cloud");
+                var card=new Border{BorderThickness=new Thickness(1),BorderBrush=palette.Line,Background=palette.Surface,
+                    CornerRadius=new CornerRadius(7),Padding=new Thickness(10,7,10,7),Margin=new Thickness(0,0,0,7)};
+                var content=new StackPanel(); card.Child=content; choices.Children.Add(card);
+                var radio=new RadioButton{Content=label,GroupName=radioGroup,Foreground=palette.Text,FontWeight=FontWeights.SemiBold,
+                    FontSize=14,MinHeight=26,VerticalContentAlignment=VerticalAlignment.Center,IsEnabled=unavailable==null};
+                System.Windows.Automation.AutomationProperties.SetAutomationId(radio,mine?"reminder-conflict-local":"reminder-conflict-cloud");
+                content.Children.Add(radio);
+                foreach(var field in fields)
                 {
-                    list.Items.Clear();
-                    foreach (var row in _reminderSyncConflictRows)
-                        list.Items.Add(new ListBoxItem {
-                            Content = ReminderConflictText.Title(row.Title) + " — " +
-                                (row.Kind=="series"
-                                    ? ((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal)?UiLanguage.T("одновременные правки","concurrent edits"):row.SeriesKind!="schedule"
-                                        ? UiLanguage.T("удаление","deletion")
-                                        : UiLanguage.T("расписание","schedule"))
-                                    : ReminderConflictText.Slot(row.Original)),
-                            Tag = row });
-                    if (list.Items.Count != 0) list.SelectedIndex = 0;
-                    else { selected = null; detail.Text = ""; }
+                    var line=new TextBlock{Margin=new Thickness(22,2,0,0),TextWrapping=TextWrapping.Wrap,FontSize=13,Foreground=palette.Text};
+                    line.Inlines.Add(new System.Windows.Documents.Run(field.Label+": "){Foreground=palette.Secondary});
+                    bool differs=!String.Equals(field.Local,field.Cloud,StringComparison.Ordinal);
+                    line.Inlines.Add(new System.Windows.Documents.Run(mine?field.Local:field.Cloud){
+                        Foreground=differs?palette.Accent:palette.Text,FontWeight=differs?FontWeights.SemiBold:FontWeights.Normal});
+                    content.Children.Add(line);
                 }
+                if(unavailable!=null)
+                {
+                    string reason=ReminderConflictText.Unavailable(unavailable);
+                    var note=Text(reason,12,palette.Wrong); note.Margin=new Thickness(22,4,0,0); note.TextWrapping=TextWrapping.Wrap;
+                    content.Children.Add(note); System.Windows.Automation.AutomationProperties.SetHelpText(radio,reason);
+                }
+                radio.Checked+=delegate { card.BorderBrush=palette.Accent; card.Background=palette.Hover; enable(); };
+                radio.Unchecked+=delegate { card.BorderBrush=palette.Line; card.Background=palette.Surface; enable(); };
+                card.MouseLeftButtonUp+=delegate { if(radio.IsEnabled&&!appliedInProgress) radio.IsChecked=true; };
+                return radio;
             };
-            keep.Click += delegate { ResolveReminderConflict(selected, true, finish); };
-            accept.Click += delegate { ResolveReminderConflict(selected, false, finish); };
-            dialog.Show();
+            var details=new Expander{Header=UiLanguage.T("Подробнее","More details"),IsExpanded=false,Foreground=palette.Secondary,
+                Margin=new Thickness(0,2,0,0)};
+            System.Windows.Automation.AutomationProperties.SetAutomationId(details,"reminder-conflict-details");
+            var technical=Text("",12,palette.Secondary); technical.TextWrapping=TextWrapping.Wrap;
+            technical.Margin=new Thickness(6,4,0,0); details.Content=technical; body.Children.Add(details);
+            Action update=delegate {
+                var item=list.SelectedItem as ComboBoxItem;
+                selected=item==null?null:item.Tag as SqliteReminderStore.ReminderSyncConflictDisplay;
+                local=cloud=null; choices.Children.Clear(); details.IsExpanded=false;
+                if(selected==null) { name.Text=help.Text=technical.Text=""; enable(); return; }
+                name.Text=ReminderConflictText.Title(selected.Title);
+                help.Text=(selected.Kind=="series"?"":ReminderConflictText.Slot(selected.Original)+"\n")+
+                    ReminderConflictText.Explanation(selected);
+                if(selected.OpenOccurrences>0&&selected.Kind=="series") help.Text+="\n"+
+                    UiLanguage.T("Открытых срабатываний: ","Open occurrences: ")+selected.OpenOccurrences;
+                var fields=ReminderConflictText.ChoiceFields(selected);
+                local=buildChoice(true,fields); cloud=buildChoice(false,fields);
+                technical.Text=ReminderConflictText.TechnicalDetails(selected); enable();
+            };
+            list.SelectionChanged+=delegate { update(); };
+            Action populate=delegate {
+                list.Items.Clear();
+                foreach(var row in _reminderSyncConflictRows)
+                    list.Items.Add(new ComboBoxItem{Content=ReminderConflictText.Title(row.Title),Tag=row});
+                list.Visibility=list.Items.Count>1?Visibility.Visible:Visibility.Collapsed;
+                if(list.Items.Count>0) list.SelectedIndex=0;
+                else update();
+            };
+            populate();
+            apply.Click+=delegate {
+                if(appliedInProgress||selected==null) return;
+                bool keep=local!=null&&local.IsEnabled&&local.IsChecked==true;
+                if(!keep&&(cloud==null||!cloud.IsEnabled||cloud.IsChecked!=true)) return;
+                if(Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0)
+                {
+                    status.Text=UiLanguage.T("Обмен ещё выполняется. Повторите после завершения.","Sync is still running. Retry after it finishes.");
+                    status.Visibility=Visibility.Visible; return;
+                }
+                appliedInProgress=true; list.IsEnabled=choices.IsEnabled=false; enable();
+                status.Text=UiLanguage.T("Применение выбранного варианта…","Applying the chosen version…");
+                status.Visibility=Visibility.Visible;
+                ResolveReminderConflict(selected,keep,delegate(string message) {
+                    if(!dialog.IsLoaded) return;
+                    appliedInProgress=false; list.IsEnabled=choices.IsEnabled=true;
+                    status.Text=message; status.Visibility=Visibility.Visible;
+                    RefreshReminderConflicts();
+                    if(_reminderSyncConflictRows.Count==0) dialog.Close(); else populate();
+                });
+            };
+            return dialog;
         }
 
         private void ResolveReminderConflict(SqliteReminderStore.ReminderSyncConflictDisplay row,

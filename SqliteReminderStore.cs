@@ -6097,8 +6097,11 @@ namespace AppShelf
             internal string LocalState,LocalEffective,RemoteState,RemoteEffective;
             internal string LocalChanged,RemoteChanged;
             internal string SeriesKind,SeriesLocalPayload,SeriesRemotePayload;
+            // Presentation-only availability hints; the resolving transaction
+            // still revalidates every exact revision and actual local row.
+            internal string LocalDevice,LocalChoiceUnavailable,RemoteChoiceUnavailable;
             internal int OpenOccurrences,ClosedOccurrences;
-            internal long Detected;
+            internal long Detected,LocalCounter,RemoteCounter;
         }
 
         // Raw conflict data for the UI. Localized text is built in Reminders.cs
@@ -6131,7 +6134,7 @@ namespace AppShelf
                         DeviceId=row.RemoteDevice,Counter=Math.Max(1,row.RemoteCounter),SchemaVersion=ReminderSqlSyncJournal.PayloadSchema(row.RemotePayload) });
                     var identity=localAction??remoteAction;
                     string seriesId=identity==null?null:identity.Series;
-                    string title=null;
+                    string title=null; ReminderItem seriesItem=null;
                     if(seriesId!=null)
                     {
                         using(var read=db.Prepare("SELECT payload FROM reminders WHERE id=?1"))
@@ -6141,14 +6144,30 @@ namespace AppShelf
                             {
                                 try
                                 {
-                                    var item=(ReminderItem)serializer.ReadObject(new MemoryStream(read.Blob(0),false));
-                                    title=item.Title;
+                                    seriesItem=(ReminderItem)serializer.ReadObject(new MemoryStream(read.Blob(0),false));
+                                    title=seriesItem.Title;
                                 }
                                 catch(SerializationException) { title=null; }
                             }
                         }
                     }
+                    string localUnavailable=localAction==null?"local-unavailable":seriesItem!=null&&seriesItem.SyncLocalOnly?"local-only":null;
+                    string cloudUnavailable=String.IsNullOrEmpty(row.RemoteObject)?"cloud-unverified":seriesItem!=null&&seriesItem.SyncLocalOnly?"local-only":null;
+                    if(cloudUnavailable==null&&row.RemotePayload!=null)
+                    {
+                        DateTime slot;
+                        if(remoteAction==null) cloudUnavailable="cloud-invalid";
+                        else if(seriesItem==null||seriesItem.SyncLocalOnly) cloudUnavailable="series-unavailable";
+                        else
+                        {
+                            var rule=seriesItem.Copy(); rule.DueLocal=seriesItem.SyncAnchorLocal??seriesItem.DueLocal;
+                            if(rule.ScheduleEpoch!=remoteAction.ScheduleEpoch||!ReminderStore.TryParse(remoteAction.Original,out slot)||
+                                !ReminderSlotAction.Scheduled(rule,slot)) cloudUnavailable="schedule-outdated";
+                        }
+                    }
                     result.Add(new ReminderSyncConflictDisplay {
+                        LocalChoiceUnavailable=localUnavailable,RemoteChoiceUnavailable=cloudUnavailable,
+                        LocalCounter=row.LocalCounter,RemoteCounter=row.RemoteCounter,LocalDevice=row.LocalDevice,
                         Kind="occurrence",
                         SeriesId=seriesId,
                         RecordId=row.RecordId,
@@ -6167,7 +6186,7 @@ namespace AppShelf
                 }
                 foreach(var row in journal.SeriesConflicts())
                 {
-                    string seriesTitle=null;
+                    string seriesTitle=null; ReminderItem seriesItem=null;
                     if(row.Kind=="queued-delete"&&row.RemotePayload!=null)
                         seriesTitle=ReminderSyncPayload.DecodeSeries(new ReminderSyncEnvelope {
                             Collection="reminders",RecordId=row.RecordId,Payload=row.RemotePayload,
@@ -6179,8 +6198,8 @@ namespace AppShelf
                         {
                             try
                             {
-                                var item=(ReminderItem)serializer.ReadObject(new MemoryStream(read.Blob(0),false));
-                                seriesTitle=item.Title;
+                                seriesItem=(ReminderItem)serializer.ReadObject(new MemoryStream(read.Blob(0),false));
+                                seriesTitle=seriesItem.Title;
                             }
                             catch(SerializationException) { seriesTitle=null; }
                         }
@@ -6191,7 +6210,14 @@ namespace AppShelf
                         read.Bind(1,row.RecordId);
                         if(read.Next()) { open=(int)read.Number(0); closed=(int)read.Number(1); }
                     }
+                    bool queued=row.Kind=="queued-delete"||row.Kind=="queued-occurrence";
+                    string localUnavailable=queued?"queued-delete":seriesItem==null?"local-unavailable":
+                        row.Kind=="delete"&&ReminderStore.IsInbox(seriesItem)?"inbox-delete-local":null;
+                    string cloudUnavailable=queued&&(row.Kind!="queued-delete"||row.RemotePayload==null)?"cloud-unverified":
+                        String.IsNullOrEmpty(row.RemoteObject)?"cloud-unverified":null;
                     result.Add(new ReminderSyncConflictDisplay {
+                        LocalChoiceUnavailable=localUnavailable,RemoteChoiceUnavailable=cloudUnavailable,
+                        LocalCounter=row.LocalCounter,RemoteCounter=row.RemoteCounter,LocalDevice=row.LocalDevice,
                         Kind="series",
                         SeriesId=row.RecordId,
                         RecordId=row.RecordId,

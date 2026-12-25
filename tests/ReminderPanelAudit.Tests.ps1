@@ -4109,6 +4109,76 @@ public static partial class IndependentAudit
         finally { busy.SetValue(w,0); modal=null; w.Close(); Drain(); }
     }
 
+
+    private static void ConflictDialogEvidence()
+    {
+        MainWindow w=Open();
+        Window dialog=null;
+        try
+        {
+            var local=new ReminderSyncSeries { Id="ui-conflict-root",Title="Длинное название напоминания для проверки компактного окна и переноса строк",Repeat="daily",
+                DueLocal=ReminderStore.ToValue(DateTime.Today.AddDays(1).AddHours(9)),Active=true };
+            var remote=new ReminderSyncSeries { Id=local.Id,Title=local.Title,Repeat="once",
+                DueLocal=ReminderStore.ToValue(DateTime.Today.AddDays(2).AddHours(14)),Active=true };
+            var row=new SqliteReminderStore.ReminderSyncConflictDisplay {Kind="series",SeriesKind="schedule",RecordId=local.Id,SeriesId=local.Id,
+                Title=local.Title,SeriesLocalPayload=local.Encode(),SeriesRemotePayload=remote.Encode(),
+                LocalCounter=31,RemoteCounter=42,LocalDevice="fixture-device-local",Device="fixture-device-cloud",Detected=DateTime.UtcNow.Ticks};
+            var blocked=new SqliteReminderStore.ReminderSyncConflictDisplay{Kind="series",SeriesKind="queued-occurrence",
+                RecordId="ui-blocked",SeriesId="ui-blocked",Title="Неподтверждённое изменение",LocalChoiceUnavailable="queued-delete",
+                RemoteChoiceUnavailable="cloud-unverified",LocalDevice="fixture-device",Detected=DateTime.UtcNow.Ticks};
+            var action=new SqliteReminderStore.ReminderSyncConflictDisplay{Kind="occurrence",RecordId="ui-occurrence",SeriesId="ui-series",
+                Title="Сходить в магазин",Original=ReminderStore.ToValue(DateTime.Today.AddHours(10)),
+                LocalState="snoozed",LocalEffective=ReminderStore.ToValue(DateTime.Today.AddHours(12)),
+                RemoteState="moved",RemoteEffective=ReminderStore.ToValue(DateTime.Today.AddHours(15)),
+                RemoteChoiceUnavailable="schedule-outdated",LocalDevice="fixture-device",Detected=DateTime.UtcNow.Ticks};
+            var fields=ReminderConflictText.ChoiceFields(row);
+            Assert(fields.Count==2&&fields.Any(x=>x.Label=="Срок")&&fields.Any(x=>x.Label=="Повторение"),"Conflict diff did not isolate changed fields");
+            var listing=new List<SqliteReminderStore.ReminderSyncConflictDisplay>{row,blocked,action};
+            typeof(MainWindow).GetField("_reminderSyncConflictRows",Private).SetValue(w,listing);
+            string path=Environment.GetEnvironmentVariable("APPSHELF_INBOX_CI_IMAGES");
+            Action<Window,string> picture=delegate(Window d,string label) {
+                if(String.IsNullOrEmpty(path))return;
+                Directory.CreateDirectory(path);d.UpdateLayout();
+                Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)d.Content),d.Background,path,"inbox-conflict-"+label);
+            };
+            foreach(bool dark in new[]{true,false})
+            {
+                dialog=(Window)Call(w,"CreateReminderConflictWindow",w,dark);
+                dialog.Show(); Drain(); dialog.UpdateLayout();
+                var choices=Controls<RadioButton>(dialog);
+                Assert(choices.Count==2&&choices.All(x=>x.IsChecked!=true)&&!Button(dialog,"Применить").IsEnabled,"Conflict preselected or apply enabled without choice");
+                var details=Controls<Expander>(dialog).Single();
+                Assert(!details.IsExpanded,"Technical detail disclosed by default");
+                Assert(HasTitle(dialog,local.Title),"Prominent affected reminder missing");
+                picture(dialog,dark?"dark-default":"light-default");
+                choices[0].IsChecked=true; Drain();
+                Assert(Button(dialog,"Применить").IsEnabled&&choices[1].IsChecked!=true,"Valid explicit choice not applied to UI");
+                picture(dialog,dark?"dark-selected":"light-selected");
+                details.IsExpanded=true; Drain();
+                picture(dialog,dark?"dark-details":"light-details");
+                var list=Controls<ComboBox>(dialog).Single();
+                list.SelectedIndex=1; Drain();
+                choices=Controls<RadioButton>(dialog);
+                Assert(choices.All(x=>!x.IsEnabled)&&!Button(dialog,"Применить").IsEnabled&&!details.IsExpanded,
+                    "Unavailable choice or stale selection landed in new conflict");
+                Assert(Controls<TextBlock>(dialog).Any(x=>x.Text.Contains("подтверждённого облачного варианта")),"No unavailable-choice explanation");
+                picture(dialog,dark?"dark-unavailable":"light-unavailable");
+                list.SelectedIndex=2; Drain();
+                choices=Controls<RadioButton>(dialog);
+                Assert(choices[0].IsEnabled&&!choices[1].IsEnabled&&!Button(dialog,"Применить").IsEnabled,
+                    "Occurrence action applicability changed");
+                choices[0].IsChecked=true; Drain(); Assert(Button(dialog,"Применить").IsEnabled,"Occurrence choice cannot be selected");
+                dialog.Width=320; dialog.SizeToContent=SizeToContent.Manual; dialog.Height=440;
+                ((FrameworkElement)dialog.Content).LayoutTransform=new ScaleTransform(1.25,1.25);
+                Drain();dialog.UpdateLayout();
+                Assert(Button(dialog,"Решить позже").IsVisible&&Button(dialog,"Применить").IsVisible,"Footer clipped in compact conflict dialog");
+                picture(dialog,dark?"dark-compact-125":"light-compact-125");
+                dialog.Close(); dialog=null; Drain();
+            }
+        }
+        finally { if(dialog!=null)dialog.Close();w.Close();Drain(); }
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -4116,6 +4186,7 @@ public static partial class IndependentAudit
         TodayCases();
         Case("REM-002 Inbox: native quick add, order, due conversion, backup, completion and editor", InboxNativeLifecycle);
         Case("REM-002 deferred ordinary editor: independent reload, actual same-item change, one conversion confirmation", DeferredReminderEditor);
+        Case("REM-002 conflict dialog: explicit selection, changed fields, unavailable explanations, both themes and compact 125%", ConflictDialogEvidence);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);
