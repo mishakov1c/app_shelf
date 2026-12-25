@@ -1,0 +1,16 @@
+name: REM-002 beta.3 DueReminders probe (test-only)
+on:
+  push:
+    branches: [test/rem002-beta3-due-probe]
+permissions:
+  contents: read
+jobs:
+  due:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run full DueReminders safety regression
+        shell: powershell
+        run: |
+          & tests\DueReminders.Tests.ps1
