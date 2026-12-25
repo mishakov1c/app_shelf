@@ -609,7 +609,8 @@ namespace AppShelf
             // Retirement proof is opt-in only for a settled snapshot pass. Keep
             // the exact queued identities from before the network read and
             // the separate verified head evidence, never infer from the union.
-            private readonly HashSet<string> terminalPending=new HashSet<string>(StringComparer.Ordinal);
+            private readonly Dictionary<string,ReminderSyncEnvelope> terminalPending=
+                new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
             private readonly HashSet<string> terminalKeys=new HashSet<string>(StringComparer.Ordinal);
             private readonly List<TerminalHead> terminalHeads=new List<TerminalHead>();
             private sealed class TerminalHead
@@ -644,7 +645,8 @@ namespace AppShelf
                 {
                     if(row.Collection!="reminder_occurrences"||row.SchemaVersion!=1||!PastTerminal(ReminderSlotAction.Decode(row))) continue;
                     var action=ReminderSlotAction.Decode(row);
-                    terminalPending.Add(row.ObjectName());
+                    string exactName=row.ObjectName();
+                    terminalPending.Add(exactName,ReminderSyncEnvelope.Decode(exactName,row.Encode()));
                     terminalKeys.Add(row.Collection+"\n"+row.RecordId);
                     terminalKeys.Add("reminders\n"+action.Series);
                 }
@@ -690,7 +692,9 @@ namespace AppShelf
                 out ReminderSyncEnvelope winner)
             {
                 winner=null;
-                if(!terminalPending.Contains(pending.ObjectName())||terminalHeads.Count==0) return false;
+                ReminderSyncEnvelope captured;
+                if(!terminalPending.TryGetValue(pending.ObjectName(),out captured)||
+                    !captured.SameEnvelope(pending)||terminalHeads.Count==0) return false;
                 var action=ReminderSlotAction.Decode(pending);
                 if(!PastTerminal(action)) return false;
                 var rule=ReminderSyncPayload.DecodeSeries(settledRoot);

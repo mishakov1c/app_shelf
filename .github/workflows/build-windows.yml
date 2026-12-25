@@ -36,6 +36,13 @@ jobs:
             "APPSHELF_APPEARANCE_EXE_SHA256=$digest" >> $env:GITHUB_ENV
             Write-Host "AppShelf candidate: $version, $($executable.Length) bytes, SHA-256 $digest"
           }
+          if ($env:GITHUB_REF_NAME -eq 'fix/rem002-historical-queue-beta2') {
+            $version = $executable.VersionInfo.ProductVersion
+            if ($version -ne '2.42.0-beta.2') { throw "Unexpected Inbox beta candidate version: $version" }
+            $digest = (Get-FileHash -LiteralPath $executable.FullName -Algorithm SHA256).Hash
+            "APPSHELF_APPEARANCE_EXE_SHA256=$digest" >> $env:GITHUB_ENV
+            Write-Host "AppShelf candidate: $version, $($executable.Length) bytes, SHA-256 $digest"
+          }
 
       - name: Export synthetic reminder actions for the PocketHub round trip
         shell: powershell
@@ -125,7 +132,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate', 'feature/rem001-week-ed', 'feature/rem001-week-beta2-ed')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
-          if ($env:GITHUB_REF_NAME -eq 'feature/rem002-inbox-win-ed') {
+          if ($env:GITHUB_REF_NAME -in @('feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2')) {
             $env:APPSHELF_INBOX_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-inbox-images'
           }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -160,7 +167,7 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
-          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win','prepare/rem001-week-beta1','feature/rem001-week-beta2-ed','feature/rem002-inbox-win-ed')) {
+          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win','prepare/rem001-week-beta1','feature/rem001-week-beta2-ed','feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2')) {
             $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today'
             $tests = @($tests | Sort-Object @{ Expression = {
               switch ($_.Name) {
@@ -170,6 +177,10 @@ jobs:
                 default { 3 }
               }
             } }, Name)
+          }
+          if ($env:GITHUB_REF_NAME -eq 'fix/rem002-historical-queue-beta2') {
+            # Fail fast on the affected snapshot regression without changing suite membership.
+            $tests = @($tests | Sort-Object @{ Expression = { if ($_.Name -eq 'ReminderSnapshot.Tests.ps1') { 0 } else { 1 } } }, Name)
           }
           if ($env:GITHUB_REF_NAME -eq 'codex/reminder-editors') {
             # Prioritize the editor regressions without changing suite membership.
@@ -358,7 +369,7 @@ jobs:
 
       - name: Verify Inbox shared golden wire fixtures and isolated two-device exchange
         if: >-
-          ${{ github.ref_name == 'feature/rem002-inbox-win-ed' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: powershell
         run: |
           & tests\rem002-golden\InboxGoldenProbe.ps1 -Repo $PWD.Path -Simulation
@@ -366,7 +377,7 @@ jobs:
 
       - name: Upload Inbox WPF synthetic screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/rem002-inbox-win-ed') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Inbox-WPF-${{ github.sha }}

@@ -126,8 +126,8 @@ internal static class ReminderEditorUpgradeProbe
         try
         {
             string phase = args[0], folder = args[1], capture = args[2];
-            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2" || args[3] == "2.39.0" || args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2";
-            bool expectExtraSettings = args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2";
+            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2" || args[3] == "2.39.0" || args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2" || args[3] == "2.42.0-beta.1";
+            bool expectExtraSettings = args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2" || args[3] == "2.42.0-beta.1";
             Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
             if (phase == "portable-export-v2")
             {
@@ -144,6 +144,14 @@ internal static class ReminderEditorUpgradeProbe
                     (string)typeof(ReminderItem).GetField("ScheduleEpoch",All).GetValue(roundtrip.Reminders[0])=="2457da08-1b82-4346-b3f6-a3dc4541c84e",
                     "V2 portable roundtrip lost converted scheduled generation");
                 Console.WriteLine("PASS candidate portable v2 roundtrip"); return 0;
+            }
+            if (phase == "portable-accept-v2")
+            {
+                var roundtrip=(ReminderDocument)Invoke(Product("BackupStore"),null,"ImportReminders",capture+".inbox-v2.json");
+                Check(roundtrip.Version==2&&roundtrip.Reminders.Count==1&&
+                    (string)typeof(ReminderItem).GetField("ScheduleEpoch",All).GetValue(roundtrip.Reminders[0])=="2457da08-1b82-4346-b3f6-a3dc4541c84e",
+                    "Previous Inbox beta rejected compatible portable backup");
+                Console.WriteLine("PASS previous Inbox beta accepts unchanged portable v2"); return 0;
             }
             if (phase == "portable-reject-v2")
             {
@@ -209,6 +217,16 @@ internal static class ReminderEditorUpgradeProbe
                 doc.Reminders.Add(new ReminderItem { Id = "completed", Title = "Completed occurrence",
                     DueLocal = "2035-04-03T10:00:00", Repeat = "once", Active = false,
                     OnceDeliveryConsumed = true, TaskCompleted = true });
+                if (args[3] == "2.42.0-beta.1")
+                {
+                    var inbox = new ReminderItem { Id="synthetic-upgrade-inbox",Title="Synthetic Inbox held during binding",
+                        DueLocal=null,Repeat="once",Active=false,ExplicitlyActive=true,TaskCompleted=false };
+                    typeof(ReminderItem).GetField("Kind",All).SetValue(inbox,"inbox");
+                    typeof(ReminderItem).GetField("InboxRank",All).SetValue(inbox,"1024");
+                    typeof(ReminderItem).GetField("ScheduleEpoch",All).SetValue(inbox,"3457da08-1b82-4346-b3f6-a3dc4541c84e");
+                    doc.Version=2;
+                    doc.Reminders.Add(inbox);
+                }
                 ReminderStore.Save(doc);
                 Type dbType = Product("SqliteReminderStore");
                 object db = New(dbType, Path.Combine(folder, "reminders.sqlite"));

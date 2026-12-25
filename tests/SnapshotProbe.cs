@@ -564,6 +564,27 @@ internal static class SnapshotProbe
             var f=TerminalFixture(active?"v3":"v2",active);
             var before=Read(f.Db);
             Check(f.Db.PendingChangeCount()==4,"four exact synthetic blocked rows");
+            // Same object name (author + counter) alone is not a receipt
+            // for modified queued bytes, even if action semantics are equal.
+            var proof=new ReminderFieldMerge.Views();
+            proof.PrepareTerminalQueue(new[]{f.Orphans[0]});
+            ReminderSyncEnvelope settled=null,winner;
+            foreach(var pair in root.Child.Files)
+            {
+                var snapshot=ReminderSnapshotV2.Decode(f.Space,pair.Key,pair.Value);
+                if(snapshot.Control) continue;
+                proof.ObserveTerminalHead(snapshot);
+                if(settled==null) settled=ReminderFieldMerge.Latest(snapshot.Records.Where(r=>
+                    r.Collection=="reminders"&&r.RecordId=="history-a"));
+            }
+            Check(settled!=null&&proof.TerminalProof(f.Orphans[0],settled,out winner)&&winner==null,
+                "synthetic per-head historical proof unavailable");
+            var altered=ReminderSyncEnvelope.Decode(f.Orphans[0].ObjectName(),f.Orphans[0].Encode());
+            var different=ReminderSlotAction.Decode(altered);
+            different.ChangedLocal=ReminderStore.ToValue(DateTime.Today.AddHours(1));
+            altered.Payload=different.Encode();
+            Check(altered.ObjectName()==f.Orphans[0].ObjectName()&&!altered.SameEnvelope(f.Orphans[0])&&
+                !proof.TerminalProof(altered,settled,out winner),"same immutable name with changed pending bytes accepted");
             var result=f.Client.Synchronize();
             Check(result.ConflictCount==0&&result.SkippedOccurrences==0&&result.PendingCount==0&&
                 result.Uploaded==0&&result.Applied==0,"historical queue reconciliation failed");
