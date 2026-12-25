@@ -61,6 +61,16 @@ internal static class TerminalWirePairProbe
     }
     static void Verify(List<ReminderSyncEnvelope> input,List<ReminderSyncEnvelope> result)
     {
+#if BASELINE
+        var old=input.Single(x=>x.DeviceId=="old-author");
+        var winner=input.Single(x=>x.DeviceId=="win-author");
+        Check(!new ReminderSnapshotV2.Coverage(new[]{winner}).Replaces(old,false),
+            "baseline unexpectedly covered the equivalent terminal");
+        Check(result.Count==5&&result.Any(x=>x.DeviceId=="win-author")&&
+            !result.Any(x=>x.DeviceId=="base-author"||x.DeviceId=="state-author"||x.DeviceId=="tie-author"),
+            "baseline does not recreate winner-only compaction loss");
+        Console.WriteLine("REPRODUCED OLD BUG: acknowledged equivalent cross-author terminal not covered; differing base/state/tie witnesses discarded");
+#else
         Check(result.Count==8&&!result.Any(x=>x.DeviceId=="old-author"||x.DeviceId=="earlier-author"),"bounded compaction size");
         var proof=new ReminderSnapshotV2.Coverage(result);
         var old=input.Single(x=>x.DeviceId=="old-author");
@@ -71,6 +81,7 @@ internal static class TerminalWirePairProbe
             "schema2 same epoch not covered");
         Check(!new ReminderSnapshotV2.Coverage(new[]{input.Single(x=>x.DeviceId=="epoch-other")}).EquivalentTerminalHistory(epochOld),
             "schema2 other epoch crossed");
+#endif
     }
     static int Main(string[] args)
     {
@@ -78,6 +89,10 @@ internal static class TerminalWirePairProbe
             var rows=Rows();
             var compact=ReminderSnapshotV2.Compact(rows,new DateTime(2020,2,1),new HashSet<string>());
             Verify(rows,compact);
+#if BASELINE
+            Check(args[0]=="baseline","baseline mode required");
+            return 0;
+#else
             if(args[0]=="export") {
                 Write(Path.Combine(args[1],"input"),"pc-terminal-pair",1,rows);
                 Write(Path.Combine(args[1],"pc-compacted"),"pc-terminal-pair",2,compact);
@@ -90,6 +105,7 @@ internal static class TerminalWirePairProbe
             } else throw new ArgumentException("export or verify");
             Console.WriteLine("PASS native Windows terminal wire, active v3 legacy null effective deadline, schema2 same/different epoch, bounded compaction");
             return 0;
+#endif
         } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
     }
 }
