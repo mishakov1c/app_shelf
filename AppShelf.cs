@@ -4285,6 +4285,7 @@ namespace AppShelf
         private TextBlock _weather;
         private TextBlock _pomodoro;
         private TextBlock _rdpStatus;
+        private Run _rdpStatusValue;
         private Border _monitorBorder;
         private StackPanel _bottomPanelLayout;
         private AdaptiveFooterStrip _bottomCompactItems;
@@ -5238,7 +5239,9 @@ namespace AppShelf
             _pomodoro = Text(UiLanguage.T("Помодоро: 25:00", "Pomodoro: 25:00"), 12, WhiteBrush);
             _countdownText = Text(UiLanguage.T("Таймер: 00:05:00", "Timer: 00:05:00"), 12, WhiteBrush);
             _timersText = Text(UiLanguage.T("Таймеры", "Timers"), 12, WhiteBrush);
-            _rdpStatus = Text(UiLanguage.T("Антипростой: проверяем…", "Keep awake: checking…"), 12, MutedBrush);
+            _rdpStatus = Text("", 12, WhiteBrush);
+            _rdpStatusValue = new Run(UiLanguage.T("проверяем…", "checking…"));
+            FormatAntiIdleIndicator(_rdpStatus, _rdpStatusValue);
             _weatherChip = FluentUi.Chip(_weather, FluentUi.Amber, true);
             _pomodoroChip = FluentUi.Chip(_pomodoro, FluentUi.Green, true);
             _countdownChip = FluentUi.Chip(_countdownText, FluentUi.Amber, true);
@@ -6552,16 +6555,25 @@ namespace AppShelf
                 TextTrimming = multiline || reminder ? TextTrimming.None : TextTrimming.CharacterEllipsis,
                 MaxWidth = reminder ? Double.PositiveInfinity : compact ? (multiline || key == "timers" ? 210 : 145) : 310
             };
-            label.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text")
+            if (key == "rdp")
             {
-                Source = BottomIndicatorText(key),
-                Mode = System.Windows.Data.BindingMode.OneWay
-            });
+                Run value = new Run();
+                value.SetBinding(Run.TextProperty, new System.Windows.Data.Binding("Text")
+                { Source = _rdpStatusValue, Mode = System.Windows.Data.BindingMode.OneWay });
+                FormatAntiIdleIndicator(label, value);
+            }
+            else
+                label.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Text")
+                {
+                    Source = BottomIndicatorText(key),
+                    Mode = System.Windows.Data.BindingMode.OneWay
+                });
             Button button = ActionButton("", false);
             FluentUi.ApplyMainFooterButton(button);
             button.Content = label;
-            label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground")
-            { Source = BottomIndicatorText(key), Mode = System.Windows.Data.BindingMode.OneWay });
+            if (key != "rdp")
+                label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground")
+                { Source = BottomIndicatorText(key), Mode = System.Windows.Data.BindingMode.OneWay });
             button.ToolTip = BottomIndicatorName(key) + UiLanguage.T(". Нажми для открытия инструмента.", ". Click to open the tool.");
             if (reminder) AttachReminderChipDetails(button);
             else if (key != "weather")
@@ -12097,24 +12109,33 @@ namespace AppShelf
             else _rdpTimer.Stop();
         }
 
+        private static void FormatAntiIdleIndicator(TextBlock label, Run value)
+        {
+            label.Inlines.Add(new Run(UiLanguage.T("Антипростой: ", "Keep awake: "))
+                { Foreground = WhiteBrush, FontWeight = FontWeights.SemiBold });
+            value.Foreground = MutedBrush;
+            value.FontWeight = FontWeights.Normal;
+            label.Inlines.Add(value);
+        }
+
         private void UpdateRdpStatus()
         {
-            if (_rdpStatus == null) return;
+            if (_rdpStatusValue == null) return;
             string status;
-            if (!_config.RdpKeepAwake) status = UiLanguage.T("Антипростой: выключен", "Keep awake: off");
+            if (!_config.RdpKeepAwake) status = UiLanguage.T("выключен", "off");
             else
             {
                 bool remote;
                 bool available = false;
                 try { available = RdpKeepAwake.TryGetSession(out remote) && RdpKeepAwake.IsEligibleDesktop(remote); }
                 catch (Exception) { remote = false; }
-                if (!_canSave || !available) status = UiLanguage.T("Антипростой: недоступен", "Keep awake: unavailable");
+                if (!_canSave || !available) status = UiLanguage.T("недоступен", "unavailable");
                 else if (!RdpKeepAwake.ScopeAllows(_config.AntiIdleScope, remote))
-                    status = UiLanguage.T("Антипростой: пауза", "Keep awake: paused");
-                else status = remote ? UiLanguage.T("Антипростой: RDP", "Keep awake: RDP")
-                    : UiLanguage.T("Антипростой: локальный", "Keep awake: local");
+                    status = UiLanguage.T("пауза", "paused");
+                else status = remote ? "RDP"
+                    : UiLanguage.T("локальный", "local");
             }
-            if (_rdpStatus.Text != status) _rdpStatus.Text = status;
+            if (_rdpStatusValue.Text != status) _rdpStatusValue.Text = status;
         }
 
         private void TickRdpKeepAwake()

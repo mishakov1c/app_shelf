@@ -2972,6 +2972,52 @@ public static partial class IndependentAudit
         }
         finally { w.Close(); }
     }
+    private static void AntiIdleIndicatorAppearance()
+    {
+        MainWindow w=Open();
+        try
+        {
+            AppConfig c=(AppConfig)Get(w,"_config");
+            c.ShowCountdownTimer=true; c.ShowPomodoro=true; c.RdpKeepAwake=true;
+            c.BottomPanelFavorites=new List<string> {"timers","rdp","reminders"};
+            Call(w,"UpdateMonitorVisibility"); w.Width=850; Drain(); w.UpdateLayout();
+            Button idle=(Button)FooterCards(w).Find(x=>MainWindow.GetBottomOrderKey(x)=="rdp");
+            Button timers=(Button)FooterCards(w).Find(x=>MainWindow.GetBottomOrderKey(x)=="timers");
+            TextBlock label=(TextBlock)idle.Content, reference=(TextBlock)timers.Content;
+            var runs=label.Inlines.OfType<System.Windows.Documents.Run>().ToArray();
+            var source=(System.Windows.Documents.Run)Get(w,"_rdpStatusValue");
+            Assert(runs.Length==2&&runs[0].Text=="Антипростой: "&&
+                Object.Equals(runs[0].Foreground,reference.Foreground)&&runs[0].FontWeight==reference.FontWeight&&
+                Object.Equals(runs[1].Foreground,FluentUi.Secondary)&&runs[1].FontWeight==FontWeights.Normal&&
+                !Object.Equals(runs[0].Foreground,runs[1].Foreground), "Anti-idle title must use the same primary color and weight as Timers, value secondary");
+            foreach(string value in new[]{"локальный","RDP","пауза","недоступен","выключен","проверяем…","локальный"})
+            {
+                source.Text=value; Drain();w.UpdateLayout();
+                Assert(runs[1].Text==value&&label.Text=="Антипростой: "+value&&
+                    Convert.ToString(idle.ToolTip)==label.Text,
+                    "Status update lost visible value or full tooltip");
+            }
+            TextBlock overflow=MainWindow.CreateBottomOverflowLabel(idle,"Антипростой");
+            Drain(); Assert(overflow.Text==label.Text,"Overflow label lost complete status");
+            Border footer=(Border)Get(w,"_footerBorder");
+            string output=Environment.GetEnvironmentVariable("APPSHELF_INBOX_CI_IMAGES");
+            foreach(int opacity in new[]{100,35})
+            {
+                Call(w,"ApplyPanelOpacity",(int?)opacity);
+                Drain();w.UpdateLayout();
+                Assert(footer.Background.Opacity==opacity/100.0&&runs[0].Foreground.Opacity==1&&runs[1].Foreground.Opacity==1&&idle.IsVisible,
+                    "Transparent footer dimmed text or hid Anti-idle indicator");
+                if(!String.IsNullOrEmpty(output))
+                {
+                    Directory.CreateDirectory(output);
+                    Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)w.Content),w.Background,output,"anti-idle-footer-"+opacity);
+                }
+            }
+            c.RdpKeepAwake=false; Call(w,"UpdateMonitorVisibility"); Drain();
+            Assert(!FooterCards(w).Any(x=>MainWindow.GetBottomOrderKey(x)=="rdp"),"Disabled anti-idle must stay hidden");
+        }
+        finally { w.Close(); }
+    }
     private static Button ReminderChip(MainWindow window)
     {
         return (Button)FooterCards(window).Find(x => MainWindow.GetBottomOrderKey(x) == "reminders");
@@ -4369,6 +4415,7 @@ public static partial class IndependentAudit
         Case("compact schedules without repeat icons: eight rules, quiet time, one-offs and narrow rows (RU)", delegate { RepeatIndicators(UiLanguage.Russian); });
         Case("compact schedules without repeat icons: eight rules, quiet time, one-offs and narrow rows (EN)", delegate { RepeatIndicators(UiLanguage.English); });
         Case("adaptive panel settings order, visibility and save failure", PanelSettings);
+        Case("Anti-idle footer: primary title, secondary value, live tooltip, overflow, transparency and visibility", AntiIdleIndicatorAppearance);
         Case("reminder indicator: count, full tooltip, keyboard and completion (RU, 150%)", delegate { ReminderChipToday(UiLanguage.Russian); });
         Case("reminder indicator: count, full tooltip, keyboard and completion (EN, 150%)", delegate { ReminderChipToday(UiLanguage.English); });
         Case("reminder indicator: midnight changes both count context and next slot", ReminderChipDayBoundary);
