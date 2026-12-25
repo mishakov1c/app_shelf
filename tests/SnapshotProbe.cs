@@ -1288,6 +1288,54 @@ internal static class SnapshotProbe
         }
     }
 
+    private static void ExplicitConcurrentSuccessorChoices()
+    {
+        foreach(bool same in new[]{true,false})
+        {
+            string label=same?"same":"different";root=new Cloud{Child=new Cloud()};
+            var a=Join("successor-a-"+label,true);var b=Join("successor-b-"+label,false);var c=Join("successor-c-"+label,false);
+            var ca=new ReminderSyncClient(a,root);var cb=new ReminderSyncClient(b,root);var cc=new ReminderSyncClient(c,root);
+            ca.Synchronize();cb.Synchronize();cc.Synchronize();
+            string id="item-0",firstTitle="Synthetic recovered title",otherTitle=same?firstTitle:"Synthetic different recovery";
+            var doc=Read(b);doc.Reminders.Single(r=>r.Id==id).Title=firstTitle;b.Save(doc);
+            doc=Read(c);doc.Reminders.Single(r=>r.Id==id).Title=otherTitle;c.Save(doc);
+            doc=Read(a);doc.Reminders.RemoveAll(r=>r.Id==id);a.Save(doc);ca.Synchronize();
+            Check(cb.Synchronize().ConflictCount>0&&cc.Synchronize().ConflictCount>0,"both independent restorers must have a verified deletion dispute");
+            var first=b.ReadSyncConflicts().Single(r=>r.RecordId==id);
+            Check(cb.ResolveSeriesConflict(id,true,first.RemoteObject,first).Status=="resolved","first restore failed");
+            ca.Synchronize();cb.Synchronize();cc.Synchronize();
+            string successor=ChoiceHashId("restore-","reminder-conflict-restore-v1\n"+id);
+            var visible=Read(c);
+            Check(visible.Reminders.Count(r=>r.Id==successor&&r.Title==firstTitle)==1&&
+                visible.Reminders.Count(r=>r.Id==id&&r.Title==otherTitle)==1,"second restorer lost either actual variant before review");
+            var second=c.ReadSyncConflicts().Single(r=>r.RecordId==id);
+            var result=cc.ResolveSeriesConflict(id,true,second.RemoteObject,second);
+            if(same)
+            {
+                Check(result.Status=="resolved","identical deterministic successor trapped a redundant restore");
+                SettleChoicePair(ca,cb);SettleChoicePair(cb,cc);
+                foreach(var database in new[]{a,b,c})
+                    Check(Read(database).Reminders.Count(r=>r.Id==successor&&r.Title==firstTitle)==1&&
+                        !Read(database).Reminders.Any(r=>r.Id==id||r.ParentId==id),"same successor cloned or original resurrected");
+            }
+            else
+            {
+                // Different selected versions must enter review, not rewrite a newer known successor or create another ID.
+                // The rejected/redirected choice must remain represented by actual local content or a successor conflict.
+                var persisted=Read(c);var conflicts=c.ReadSyncConflicts();
+                var rootEnvelope=ChoiceCloudLatest(c.ReadSyncBinding(),"reminders",successor);
+                Check(rootEnvelope!=null&&ReminderSyncPayload.DecodeSeries(rootEnvelope).Title==firstTitle&&
+                    persisted.Reminders.Count(r=>r.Id==successor)<=1&&
+                    !persisted.Reminders.Any(r=>r.Id!=successor&&r.Id!=id&&r.Id.StartsWith("restore-",StringComparison.Ordinal))&&
+                    (persisted.Reminders.Any(r=>(r.Id==id||r.Id==successor)&&r.Title==otherTitle)||conflicts.Any(r=>r.RecordId==successor&&
+                        (r.SeriesLocalPayload??"").Contains(otherTitle))),
+                    "different deterministic successor silently overwritten, cloned or alternative lost");
+                Check(result.Status!="resolved"||conflicts.Any(r=>r.RecordId==successor||r.RecordId==id),"different successor reported success without an actual remaining decision");
+            }
+            Console.WriteLine("PASS independent deterministic successor {0}: identical choice deduplicates, different choice stays protected",label);
+        }
+    }
+
     private static void Run()
     {
         dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
@@ -1457,5 +1505,6 @@ internal static class SnapshotProbe
         ExplicitCloudDeletionChoices();
         ExplicitQueuedDeletionChoices();
         ExplicitQueuedOccurrenceChoices();
+        ExplicitConcurrentSuccessorChoices();
     }
 }

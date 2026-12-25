@@ -160,9 +160,18 @@ public static partial class IndependentAudit
             Assert(imported.Conflicts[0].RecordId==ids[1] && pending.Reminders.Single(r=>r.Id==ids[1]).DueLocal==competing &&
                 pending.Reminders.Single(r=>r.Id==ids[0]).TaskSkipped && pending.Reminders.Single(r=>r.Id==ids[3]).Snoozed,
                 "Conflict must preserve the local edit and allow the two independent changes");
+            var selected=ReminderSyncEnvelope.Decode(remoteSecond,cloud.Read(remoteSecond));
+            var localPending=store.ReadPendingChanges(Int32.MaxValue).Single(e=>e.RecordId==ids[1]);
             var accepted=client.ResolveConflict(ids[1],false,remoteSecond);
-            Assert(accepted.Status=="resolved" && accepted.Pass.ConflictCount==0 && accepted.Pass.Uploaded==0,
-                "Could not adopt the chosen Android move");
+            Assert(accepted.Status=="resolved" && accepted.Pass.ConflictCount==0 && accepted.Pass.Uploaded==1,
+                "Could not publish the chosen Android move as an authoritative decision");
+            var chosen=cloud.ListNames().Where(n=>ReminderSyncWire.IsChangeName(n)).Select(n=>ReminderSyncEnvelope.Decode(n,cloud.Read(n)))
+                .Where(e=>e.RecordId==ids[1]).OrderByDescending(e=>e.Counter).First();
+            var chosenAction=ReminderSlotAction.Decode(chosen);
+            Assert(chosen.DeviceId==PairDevice&&chosen.Counter>Math.Max(selected.Counter,localPending.Counter)&&
+                chosenAction.BaseCounter==selected.Counter.ToString(System.Globalization.CultureInfo.InvariantCulture)&&
+                chosenAction.BaseDevice==selected.DeviceId&&ReminderSlotAction.Same(chosenAction,ReminderSlotAction.Decode(selected)),
+                "Explicit cross-platform cloud choice did not preserve selected effective state and exact causal origin");
         }
 
         var reopened = new SqliteReminderStore(db);
@@ -171,7 +180,7 @@ public static partial class IndependentAudit
         {
             var idle=restarted.Synchronize();
             Assert(idle.Applied==0 && idle.Uploaded==0 && idle.SkippedOccurrences==0 && idle.ConflictCount==0 &&
-                !idle.MorePending && reopened.ReadPendingChanges(1).Count==0 && cloud.ListNames().Count==8,
+                !idle.MorePending && reopened.ReadPendingChanges(1).Count==0 && cloud.ListNames().Count==(collide?9:8),
                 "Android replay produced extra objects, pending changes, or a conflict");
         }
         var after=reopened.ReadSnapshot(out revision);

@@ -4475,6 +4475,14 @@ namespace AppShelf
             { delete.Bind(1,collection); delete.Bind(2,recordId); delete.Run(); }
         }
 
+        internal string SlotBase(string id)
+        {
+            using(var table=db.Prepare("SELECT 1 FROM sqlite_master WHERE name='sync_slot_base' AND type='table'"))
+                if(!table.Next()) return null;
+            using(var q=db.Prepare("SELECT remote FROM sync_slot_base WHERE id=?1"))
+            { q.Bind(1,id);return q.Next()?q.StringValue(0):null; }
+        }
+
         internal void SetSlotBase(string recordId,string remoteObject)
         {
             db.Exec("CREATE TABLE IF NOT EXISTS sync_slot_base(id TEXT PRIMARY KEY,remote TEXT NOT NULL);");
@@ -5607,6 +5615,13 @@ namespace AppShelf
             if(!predecessor&&(remote==null||baseline==null||!winner.SameEnvelope(remote)||!winner.SameEnvelope(baseline))) return false;
             if(queued.Count!=0)
             {
+                // A direct local edit to an already closed historical slot
+                // is still ambiguous when the schedule excludes it. Only
+                // a causal close of an observed OPEN predecessor, or a
+                // reviewed explicit decision, can deliver this pending row.
+                bool closedOpen=history.Exists(e=>!TerminalAction(ReminderSlotAction.Decode(e))&&
+                    IsCausallyBefore(e.Counter,e.DeviceId,winner,groups,baseline));
+                if(!closedOpen&&journal.SlotBase(id)==null) return false;
                 // Preserve newer/ambiguous local open intent; no fake receipt.
                 if(!winner.SameEnvelope(baseline)||queued.Exists(e=>!TerminalAction(ReminderSlotAction.Decode(e)))) return false;
                 result.CheckedSlots.Add(id);
@@ -6584,6 +6599,31 @@ namespace AppShelf
                 new List<ReminderSyncEnvelope>(all.Values).Exists(e=>e.Collection=="reminders"&&e.RecordId==id);
         }
 
+        private static bool ReuseExactSuccessor(ReminderDocument doc,ReminderSqlSyncJournal journal,
+            Dictionary<string,ReminderSyncEnvelope> all,ReminderItem desired,IList<ReminderSlotAction> actions)
+        {
+            var existing=doc.Reminders.Find(row=>row.Id==desired.Id&&String.IsNullOrEmpty(row.ParentId));
+            var current=journal.Current("reminders",desired.Id);
+            if(existing==null||existing.SyncLocalOnly||existing.AwaitingRestoreCheck||current==null||current.Payload==null||
+                journal.FindSeriesConflict(desired.Id)!=null) return false;
+            var expected=ReminderSyncSeries.Project(desired);
+            if(!ReminderFieldMerge.SameContent(expected,ReminderSyncPayload.DecodeSeries(current))) return false;
+            if(LocalConflictSchedule(existing,current)==null) return false;
+            foreach(var row in all.Values)
+                if(row.Collection=="reminders"&&row.RecordId==desired.Id&&
+                    (row.Payload==null||!ReminderFieldMerge.SameContent(expected,ReminderSyncPayload.DecodeSeries(row)))) return false;
+            foreach(var action in actions)
+            {
+                var known=journal.Current("reminder_occurrences",action.Id);
+                if(known==null||!ReminderSlotAction.Same(action,ReminderSlotAction.Decode(known))||
+                    journal.FindConflict(action.Id)!=null||journal.FindSeriesConflict(action.Id)!=null) return false;
+                foreach(var row in all.Values)
+                    if(row.Collection=="reminder_occurrences"&&row.RecordId==action.Id&&
+                        !ReminderSlotAction.Same(action,ReminderSlotAction.Decode(row))) return false;
+            }
+            return true;
+        }
+
         // Restore an explicitly retained deleted reminder under one canonical
         // successor identity. An immutable old tombstone remains authoritative
         // for its old ID; retaining local never creates a local-only fork.
@@ -6591,7 +6631,7 @@ namespace AppShelf
             Dictionary<string,ReminderSyncEnvelope> all,ReminderItem original,string localPayload,ReminderSyncEnvelope deletion)
         {
             string id=ConflictSuccessorId(original.Id,false);
-            if(SuccessorAlreadyKnown(doc,journal,all,id)) return false;
+            bool already=SuccessorAlreadyKnown(doc,journal,all,id);
             var selected=ReminderSyncPayload.DecodeSeries(new ReminderSyncEnvelope {Collection="reminders",RecordId=original.Id,
                 DeviceId="restore",Counter=Int64.MaxValue,SchemaVersion=ReminderSqlSyncJournal.PayloadSchema(localPayload),Payload=localPayload},true);
             selected.Id=id; selected.FieldRevisions=null; selected.RankRevision=null;
@@ -6615,6 +6655,7 @@ namespace AppShelf
                 if(action.State=="completed"&&row.CompletedLocal!=null) completion[action.Id]=row.CompletedLocal;
                 actions.Add(action);
             }
+            if(already&&!ReuseExactSuccessor(doc,journal,all,successor,actions)) return false;
             // The old record is dead in the cloud. Only explicit, selected
             // actions under the old identity are retired. Keep unrelated queue.
             RetireDeletedSeriesActions(journal,all,original.Id);
@@ -6622,6 +6663,7 @@ namespace AppShelf
             journal.DeleteRecord("reminders",original.Id);
             journal.ApplyRemote(deletion,delegate {});
             doc.Reminders.RemoveAll(row=>row.Id==original.Id||row.ParentId==original.Id);
+            if(already) return true;
             journal.RecordLocal("reminders",id,ReminderSyncSeries.Project(successor).Encode(),true,true);
             doc.Reminders.Add(successor);
             foreach(var action in actions)
@@ -6643,17 +6685,18 @@ namespace AppShelf
             Dictionary<string,ReminderSyncEnvelope> all,ReminderItem originalRoot,ReminderSlotAction selected)
         {
             string id=ConflictSuccessorId(selected.Id,true);
-            if(SuccessorAlreadyKnown(doc,journal,all,id)) return false;
+            bool already=SuccessorAlreadyKnown(doc,journal,all,id);
             if(originalRoot==null||selected.Effective==null) return false;
             DateTime due;
             if(!ReminderStore.TryParse(selected.Effective,out due)) return false;
             var detached=new ReminderItem {Id=id,Title=originalRoot.Title,Repeat="once",DueLocal=selected.Effective,
                 SyncAnchorLocal=selected.Effective,ScheduleEpoch=selected.ScheduleEpoch,Active=due>DateTime.Now,
                 ExplicitlyActive=true,OnceDeliveryConsumed=due<=DateTime.Now,TaskCompleted=false};
-            journal.RecordLocal("reminders",id,ReminderSyncSeries.Project(detached).Encode(),true,true);
-            doc.Reminders.Add(detached);
             var successor=new ReminderSlotAction {Id=ReminderStore.OccurrenceId(detached,due),Series=id,
                 Original=selected.Effective,Effective=selected.Effective,State=selected.State,ScheduleEpoch=detached.ScheduleEpoch};
+            if(already) return ReuseExactSuccessor(doc,journal,all,detached,new[]{successor});
+            journal.RecordLocal("reminders",id,ReminderSyncSeries.Project(detached).Encode(),true,true);
+            doc.Reminders.Add(detached);
             if(!successor.Install(doc,detached,detached)) throw new InvalidDataException("Cannot preserve the selected reminder.");
             journal.RecordLocal("reminder_occurrences",successor.Id,successor.WithOrigin(null,ReminderStore.ToValue(DateTime.Now)).Encode());
             return true;
