@@ -1,0 +1,40 @@
+name: REM-002 native waiting and confirmation (test-only)
+on:
+  push:
+    branches: ['test/rem002-waiting-confirmation-native-a09e185']
+permissions:
+  contents: read
+jobs:
+  native-ui:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact product and test-only screenshot changes
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD^) -ne 'a09e185fcce39de7b040658c7b0403582c8f7046') { throw 'Wrong exact product parent' }
+          $changed=@(git diff --name-only a09e185fcce39de7b040658c7b0403582c8f7046 HEAD)
+          foreach ($path in $changed) {
+            if ($path -ne '.github/workflows/build-windows.yml' -and $path -ne '.github/workflows/rem002-waiting-native.yml' -and $path -ne 'tests/ReminderPanelAudit.Tests.ps1') { throw "Unexpected product change: $path" }
+          }
+      - name: Verify native deferred save and one confirmation; capture actual UI
+        shell: powershell
+        env:
+          APPSHELF_INBOX_CI_IMAGES: ${{ runner.temp }}/rem002-waiting-native
+        run: |
+          & tests\ReminderPanelAudit.Tests.ps1
+      - name: Upload original waiting and confirmation screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: REM002-Waiting-Confirmation-Actual
+          path: |
+            ${{ runner.temp }}/rem002-waiting-native/inbox-editor-waiting*.png
+            ${{ runner.temp }}/rem002-waiting-native/inbox-editor-wait-cancelled*.png
+            ${{ runner.temp }}/rem002-waiting-native/inbox-editor-single-confirmation*.png
+            ${{ runner.temp }}/rem002-waiting-native/inbox-menu-one-confirmation*.png
+          if-no-files-found: error

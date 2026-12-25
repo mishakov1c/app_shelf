@@ -3990,7 +3990,12 @@ public static partial class IndependentAudit
             Assert(Live(w).Reminders.Count==2,"Schedule duplicated task");
             string scheduledEpoch=scheduled.ScheduleEpoch;
             int menuConfirmations=0;
-            modal=delegate(Window d) { menuConfirmations++; Click(Button(d,"В Inbox")); };
+            modal=delegate(Window d) {
+                menuConfirmations++;
+                capture(d,"menu-one-confirmation");
+                if(!String.IsNullOrEmpty(path)) NativeConflictPicture(d,path,"inbox-menu-one-confirmation");
+                Click(Button(d,"В Inbox"));
+            };
             Assert((bool)Call(w,"ReturnToInbox",scheduled.Copy())&&menuConfirmations==1,"Return to Inbox failed or asked twice");
             var returned=Live(w).Reminders.Single(x=>x.Id==id);
             Assert(ReminderStore.IsInbox(returned)&&returned.ScheduleEpoch!=firstEpoch&&returned.ScheduleEpoch!=scheduledEpoch,"Return did not preserve ID or rotate epoch");
@@ -4034,6 +4039,13 @@ public static partial class IndependentAudit
     {
         MainWindow w=Open();
         var busy=typeof(MainWindow).GetField("_reminderSyncBusy",Private);
+        string evidence=Environment.GetEnvironmentVariable("APPSHELF_INBOX_CI_IMAGES");
+        Action<Window,string,bool> capture=delegate(Window d,string label,bool nativeFrame) {
+            if(String.IsNullOrEmpty(evidence)) return;
+            Directory.CreateDirectory(evidence);d.UpdateLayout();
+            Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)d.Content),d.Background,evidence,"inbox-editor-"+label);
+            NativeConflictPicture(d,evidence,"inbox-editor-"+label,nativeFrame);
+        };
         try
         {
             var a=Item("editor-a",true,"once",DateTime.Now.AddDays(3).Date.AddHours(10));
@@ -4055,6 +4067,7 @@ public static partial class IndependentAudit
                 Assert(editor.IsVisible&&!title.IsEnabled&&Live(w).Reminders.Single(x=>x.Id==b.Id).Title!="Second saved",
                     "busy editor prematurely claimed or persisted success");
                 Assert(Controls<Button>(editor).Any(x=>Convert.ToString(x.Content)=="Ожидание обмена…"),"busy save progress missing");
+                capture(editor,"waiting",false);
                 var doc=Live(w).Stage(); var other=doc.Reminders.FindIndex(x=>x.Id==a.Id);
                 var changed=doc.Reminders[other].Copy(); changed.Title="First peer update"; doc.Reminders[other]=changed;
                 ReminderStore.Save(doc); Call(w,"ReloadRemindersAfterCloudSync"); Drain();
@@ -4085,6 +4098,7 @@ public static partial class IndependentAudit
                 title.Text="Cancelled wait draft"; busy.SetValue(w,1); Click(Button(editor,"Сохранить"));
                 Click(Button(editor,"Отменить ожидание"));
                 Assert(editor.IsVisible&&title.IsEnabled&&title.Text=="Cancelled wait draft","cancel wait discarded draft");
+                capture(editor,"wait-cancelled-draft-retained",false);
                 busy.SetValue(w,0); Drain();
                 Assert(Live(w).Reminders.Single(x=>x.Id==b.Id).Title=="Second peer update","cancelled wait saved itself");
                 Click(Button(editor,"Отмена"));
@@ -4098,7 +4112,7 @@ public static partial class IndependentAudit
                     Click(Controls<Button>(editor).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-inbox-mode"));
                     Click(Button(editor,"Сохранить"));
                 }
-                else { confirmations++; Click(Button(editor,"В Inbox")); }
+                else { confirmations++; capture(editor,"single-confirmation",true); Click(Button(editor,"В Inbox")); }
             };
             var target=Live(w).Reminders.Single(x=>x.Id==b.Id);
             Call(w,"ShowReminderEditor",target,null,false,false); Drain();
@@ -4170,7 +4184,7 @@ public static partial class IndependentAudit
     // Native HWND capture includes the actual non-client title and border.
     // No fabricated frame or color correction. The captured client corner
     // must match the actual palette, otherwise capture evidence is rejected.
-    private static void NativeConflictPicture(Window window,string path,string name)
+    private static void NativeConflictPicture(Window window,string path,string name,bool requireNonclient=true)
     {
         window.Activate();Drain();window.UpdateLayout();
         IntPtr hwnd=new WindowInteropHelper(window).Handle;
@@ -4181,8 +4195,8 @@ public static partial class IndependentAudit
         GetWindowRect(hwnd,out rect);GetClientRect(hwnd,out client);
         int width=rect.Right-rect.Left,height=rect.Bottom-rect.Top;
         int x=origin.X-rect.Left+6,y=origin.Y-rect.Top+6;
-        Assert(width>client.Right-client.Left&&height>client.Bottom-client.Top&&x>=0&&y>=0&&x<width&&y<height,
-            "Native conflict capture must include title/frame and valid client corner");
+        Assert((!requireNonclient||(width>client.Right-client.Left&&height>client.Bottom-client.Top))&&x>=0&&y>=0&&x<width&&y<height,
+            "Native capture must include requested title/frame and valid client corner");
         Color expected=((SolidColorBrush)window.Background).Color;
         Func<System.Drawing.Bitmap,bool> matches=delegate(System.Drawing.Bitmap img) {
             var pixel=img.GetPixel(x,y);
