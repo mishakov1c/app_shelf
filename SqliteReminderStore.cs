@@ -3752,6 +3752,12 @@ namespace AppShelf
     {
         internal const string Code="SYNC_HISTORY_INCOMPLETE";
         internal ReminderCloudHistoryException() : base("Cloud history is incomplete or does not match the local journal.") { }
+        internal static bool Is(Exception error)
+        {
+            for(var current=error;current!=null;current=current.InnerException)
+                if(current is ReminderCloudHistoryException) return true;
+            return false;
+        }
     }
 
     internal sealed class ReminderImmutableSyncTransport

@@ -743,8 +743,17 @@ internal static class SnapshotProbe
             string nested=MainWindow.SafeReminderSyncError(new IOException("outer",new ReminderCloudHistoryException()));
             Check(message.Contains(ReminderCloudHistoryException.Code)&&nested==message&&
                 message!=MainWindow.SafeReminderSyncError(new IOException("synthetic network"))&&
-                !MainWindow.ShouldRetryReminderSync(new ReminderCloudHistoryException()),
+                !MainWindow.ShouldRetryReminderSync(new ReminderCloudHistoryException())&&
+                !MainWindow.ShouldRetryReminderSync(new IOException("outer",new ReminderCloudHistoryException())),
                 "incomplete history still disguised/retried as network error");
+            var exchange=new ReminderExchange();
+            exchange.Finish(null,new IOException("outer",new ReminderCloudHistoryException()));
+            Check(exchange.Outcome==ReminderSyncOutcome.Failed&&!exchange.NetworkError&&!exchange.Timeout&&exchange.HistoryIncomplete&&
+                exchange.ReportLine().Contains("error="+ReminderCloudHistoryException.Code)&&
+                exchange.Failure().Contains(ReminderCloudHistoryException.Code),"history diagnostic classified as transport failure");
+            var network=new ReminderExchange();network.Finish(null,new IOException("network"));
+            Check(network.NetworkError&&!network.HistoryIncomplete&&network.ReportLine().Contains("error=io"),
+                "ordinary network failure classification weakened");
         }
         UiLanguage.BeginSession(oldLanguage,oldLanguage);
         Console.WriteLine("PASS exact terminal history coverage: legacy and epoch, past skipped/completed, same origin, strict max and tie safety; no receipt/queued proof; RU/EN typed diagnostic");

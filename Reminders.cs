@@ -69,6 +69,7 @@ namespace AppShelf
         [DataMember] internal int Pending = -1;
         [DataMember] internal int Http;
         [DataMember] internal bool Timeout, InvalidData, NetworkError;
+        [DataMember(EmitDefaultValue=false)] internal bool HistoryIncomplete;
         private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
         internal void Count(string key, int n)
@@ -99,7 +100,8 @@ namespace AppShelf
                 var message = MainWindow.SafeReminderSyncError(error);
                 Timeout = message == UiLanguage.T("Превышено время ожидания", "Request timed out");
                 InvalidData = error is InvalidDataException;
-                NetworkError = error is IOException || error is System.Net.WebException;
+                HistoryIncomplete = ReminderCloudHistoryException.Is(error);
+                NetworkError = !HistoryIncomplete && (error is IOException || error is System.Net.WebException);
                 var match = System.Text.RegularExpressions.Regex.Match(message, @"HTTP (\d{3})");
                 if (match.Success) Http = Int32.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
                 return;
@@ -117,6 +119,8 @@ namespace AppShelf
 
         internal string Failure()
         {
+            if (HistoryIncomplete) return UiLanguage.T("Неполные данные облака", "Incomplete cloud data") +
+                " (" + ReminderCloudHistoryException.Code + ")";
             if (Timeout) return UiLanguage.T("Превышено время ожидания", "Request timed out");
             if (Http > 0) return "HTTP " + Http;
             if (InvalidData) return UiLanguage.T("Ошибка проверки данных", "Validation failed");
@@ -178,7 +182,8 @@ namespace AppShelf
 
         internal string ReportLine()
         {
-            string failure = Timeout ? "timeout" : Http > 0 ? "HTTP-" + Http :
+            string failure = HistoryIncomplete ? ReminderCloudHistoryException.Code :
+                Timeout ? "timeout" : Http > 0 ? "HTTP-" + Http :
                 InvalidData ? "invalid-data" : NetworkError ? "io" : "other";
             return String.Format(CultureInfo.InvariantCulture,
                 "{0:u} id={1:N} source={2} ms={3} stage={4} result={5} found={6} downloaded={7} cached={8} applied={9} uploaded={10} pending={11} conflicts={12} requests={13} skipped={14}{15}",
@@ -9485,7 +9490,7 @@ namespace AppShelf
 
         internal static bool ShouldRetryReminderSync(Exception error)
         {
-            if (error is ReminderMigrationReadException || error is ReminderCloudHistoryException) return false;
+            if (error is ReminderMigrationReadException || ReminderCloudHistoryException.Is(error)) return false;
             var http = error as ReminderWebDavException;
             return error is IOException && (http == null || (http.Status != 401 && http.Status != 403));
         }
@@ -9496,11 +9501,10 @@ namespace AppShelf
                 return UiLanguage.T("Не удалось прочитать прежние данные облака за три попытки. Повторите синхронизацию вручную.",
                     "Could not read the previous cloud data after three attempts. Retry sync manually.");
             if (error is YandexOAuthException) return YandexOAuthMessage(error);
-            for (Exception current = error; current != null; current = current.InnerException)
-                if (current is ReminderCloudHistoryException)
-                    return UiLanguage.T("Обмен остановлен: данные облака неполные или не соответствуют сохранённым изменениям. Повторите синхронизацию после проверки состояния обмена.",
-                        "Sync was stopped: cloud data is incomplete or does not match saved changes. Check sync status and try again.") +
-                        " (" + ReminderCloudHistoryException.Code + ")";
+            if (ReminderCloudHistoryException.Is(error))
+                return UiLanguage.T("Обмен остановлен: данные облака неполные или не соответствуют сохранённым изменениям. Повторите синхронизацию после проверки состояния обмена.",
+                    "Sync was stopped: cloud data is incomplete or does not match saved changes. Check sync status and try again.") +
+                    " (" + ReminderCloudHistoryException.Code + ")";
             for (Exception current = error; current != null; current = current.InnerException)
             {
                 var web = current as System.Net.WebException;
