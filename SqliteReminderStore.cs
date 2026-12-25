@@ -5603,6 +5603,41 @@ namespace AppShelf
             return new List<ReminderSyncEnvelope>(pending).FindAll(entry=>!retired.Contains(entry.ObjectName()));
         }
 
+        // A freshly joined peer may see the compacted terminal reply and
+        // the deterministic separate reminder without the old open base.
+        // The successor identity plus the ordered author-written root/action
+        // proves this specific user decision. Do not infer any unrelated old
+        // terminal from a larger counter or from a name prefix alone.
+        private static bool HasDetachedChoiceProof(ReminderSyncEnvelope terminal,ReminderSlotAction old,
+            Dictionary<string,List<ReminderSyncEnvelope>> groups,ReminderSqlSyncJournal journal,IList<ReminderSyncEnvelope> pending)
+        {
+            if(old==null||old.State!="skipped"||!old.HasOrigin||terminal==null) return false;
+            string id=ConflictSuccessorId(old.Id,true);
+            List<ReminderSyncEnvelope> roots;
+            if(!groups.TryGetValue("reminders\n"+id,out roots)) return false;
+            bool derived;
+            var root=ReminderFieldMerge.Merge(roots,out derived);
+            if(root==null||root.Payload==null||root.DeviceId!=terminal.DeviceId||root.Counter<=terminal.Counter||
+                journal.FindConflict(id)!=null||journal.FindSeriesConflict(id)!=null||new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==id)) return false;
+            var rule=ReminderSyncPayload.DecodeSeries(root);
+            if(derived||roots.Exists(e=>e.Payload==null||!ReminderFieldMerge.SameContent(rule,ReminderSyncPayload.DecodeSeries(e)))) return false;
+            DateTime due;
+            if(rule.IsInbox||rule.Repeat!="once"||rule.ScheduleEpoch!=old.ScheduleEpoch||
+                !ReminderStore.TryParse(rule.DueLocal,out due)) return false;
+            var localRule=rule.ToLocalCandidate();
+            string nextId=ReminderStore.OccurrenceId(localRule,due);
+            List<ReminderSyncEnvelope> actions;
+            if(!groups.TryGetValue("reminder_occurrences\n"+nextId,out actions)) return false;
+            var chosen=ReminderFieldMerge.Latest(actions);
+            var opened=ReminderSlotAction.Decode(chosen);
+            if(opened==null||(opened.State!="snoozed"&&opened.State!="moved")||opened.Series!=id||
+                opened.Original!=rule.DueLocal||opened.Effective!=rule.DueLocal||opened.ScheduleEpoch!=rule.ScheduleEpoch||
+                chosen.DeviceId!=terminal.DeviceId||chosen.Counter<=root.Counter||
+                journal.FindConflict(nextId)!=null||journal.FindSeriesConflict(nextId)!=null||
+                new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==nextId)) return false;
+            return !actions.Exists(e=>!ReminderSlotAction.Same(opened,ReminderSlotAction.Decode(e)));
+        }
+
         private static bool TrySettleExcludedTerminal(ReminderDocument doc,ReminderSqlSyncJournal journal,
             ReminderSyncApplyResult result,ReminderFieldMerge.Views views,ReminderSyncEnvelope series,
             ReminderSyncEnvelope remote,ReminderSyncEnvelope baseline,ReminderSlotAction local,ReminderItem row,
@@ -5611,7 +5646,7 @@ namespace AppShelf
             if((journal.UsesSnapshots()&&(views==null||!views.VerifiedChoiceInventory))||series==null||series.Payload==null) return false;
             var rule=ReminderSyncPayload.DecodeSeries(series).ToLocalCandidate();
             var root=doc.Reminders.Find(x=>x.Id==series.RecordId&&String.IsNullOrEmpty(x.ParentId));
-            if(root==null||root.SyncLocalOnly||root.AwaitingRestoreCheck||!SameWireSchedule(root,rule)) return false;
+            if(root==null||root.SyncLocalOnly||!SameWireSchedule(root,rule)) return false;
             var ours=ReminderSlotAction.Decode(baseline);
             var incoming=ReminderSlotAction.Decode(remote);
             // A current old closed action may still need its own upload.
@@ -5648,7 +5683,12 @@ namespace AppShelf
             // Repeated passes after acknowledged terminal are allowed only when
             // the exact origin still appears or the exact terminal is accepted
             // in both the local journal and cloud (the causal reply is durable).
-            if(!predecessor&&(remote==null||baseline==null||!winner.SameEnvelope(remote)||!winner.SameEnvelope(baseline))) return false;
+            bool recovered=queued.Count==0&&local==null&&row==null&&remote!=null&&winner.SameEnvelope(remote)&&
+                journal.FindConflict(id)==null&&journal.FindSeriesConflict(id)==null&&journal.FindConflict(root.Id)==null&&
+                journal.FindSeriesConflict(root.Id)==null&&!new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==root.Id)&&
+                (baseline==null||winner.SameEnvelope(baseline))&&HasDetachedChoiceProof(winner,action,groups,journal,pending);
+            if(root.AwaitingRestoreCheck&&!recovered) return false;
+            if(!predecessor&&!recovered&&(remote==null||baseline==null||!winner.SameEnvelope(remote)||!winner.SameEnvelope(baseline))) return false;
             if(queued.Count!=0)
             {
                 // A direct local edit to an already closed historical slot
@@ -6697,7 +6737,9 @@ namespace AppShelf
                 journal.FindSeriesConflict(desired.Id)!=null) return false;
             var expected=ReminderSyncSeries.Project(desired);
             if(!ReminderFieldMerge.SameContent(expected,ReminderSyncPayload.DecodeSeries(current))) return false;
-            if(LocalConflictSchedule(existing,current)==null) return false;
+            if(!SameWireSchedule(existing,expected.ToLocalCandidate())||existing.Title!=expected.Title||
+                (existing.ExplicitlyActive??existing.Active)!=expected.Active||existing.Favorite!=expected.Favorite||
+                ReminderStore.IsInbox(existing)&&existing.InboxRank!=expected.InboxRank) return false;
             foreach(var row in all.Values)
                 if(row.Collection=="reminders"&&row.RecordId==desired.Id&&
                     (row.Payload==null||!ReminderFieldMerge.SameContent(expected,ReminderSyncPayload.DecodeSeries(row)))) return false;

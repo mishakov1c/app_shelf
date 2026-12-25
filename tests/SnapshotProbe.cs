@@ -1317,6 +1317,12 @@ internal static class SnapshotProbe
             doc=Read(c);doc.Reminders.Single(r=>r.Id==id).Title=otherTitle;c.Save(doc);
             doc=Read(a);doc.Reminders.RemoveAll(r=>r.Id==id);a.Save(doc);ca.Synchronize();
             Check(cb.Synchronize().ConflictCount>0&&cc.Synchronize().ConflictCount>0,"both independent restorers must have a verified deletion dispute");
+            // C may have published a new immutable head while reporting its
+            // dispute. B must refresh the displayed inventory before applying
+            // an exact user choice; the older dialog is correctly stale.
+            var stale=b.ReadSyncConflicts().Single(r=>r.RecordId==id);
+            Check(cb.ResolveSeriesConflict(id,true,stale.RemoteObject,stale).Status!="resolved","stale reviewed inventory silently applied");
+            Check(cb.Synchronize().ConflictCount>0,"first restorer lost its verified deletion dispute");
             var first=b.ReadSyncConflicts().Single(r=>r.RecordId==id);
             Check(cb.ResolveSeriesConflict(id,true,first.RemoteObject,first).Status=="resolved","first restore failed");
             ca.Synchronize();cb.Synchronize();cc.Synchronize();
@@ -1349,6 +1355,59 @@ internal static class SnapshotProbe
                 Check(result.Status!="resolved"||conflicts.Any(r=>r.RecordId==successor||r.RecordId==id),"different successor reported success without an actual remaining decision");
             }
             Console.WriteLine("PASS independent deterministic successor {0}: identical choice deduplicates, different choice stays protected",label);
+        }
+    }
+
+    private static void AndroidManualPeer()
+    {
+        string[,] fixtures=new string[,]{
+            { @"restore-slot-cloud", @"ph2-c1a974bd41f730c912cf8b0ffa9db7f80e0b646abcdc55ed0d9b7ea2f4d155d3-1-eae2226d643a5b31c8c6e63ccf0ae0f87b55e1802068b78b6080c0b2e9a61209.json", @"{""v"":2,""space"":""11111111-1111-4111-8111-111111111111"",""writer"":""18f84ab6-a0a2-4b35-9584-ef5a5cdcf393"",""seq"":1,""records"":[{""collection"":""reminders"",""recordId"":""book"",""deviceId"":""18f84ab6-a0a2-4b35-9584-ef5a5cdcf393"",""counter"":1,""schemaVersion"":1,""payload"":""{\""id\"":\""book\"",\""title\"":\""Книга\"",\""dueLocal\"":\""2026-12-27T07:08:00\"",\""repeat\"":\""once\"",\""active\"":true,\""repeatDay\"":null,\""repeatMonth\"":null,\""hourInterval\"":null,\""fieldRevisions\"":\""1:MThmODRhYjYtYTBhMi00YjM1LTk1ODQtZWY1YTVjZGNmMzkz;1:MThmODRhYjYtYTBhMi00YjM1LTk1ODQtZWY1YTVjZGNmMzkz;1:MThmODRhYjYtYTBhMi00YjM1LTk1ODQtZWY1YTVjZGNmMzkz\""}""},{""collection"":""reminder_occurrences"",""recordId"":""occ-4c4ddedb29efffc50cd4722c78688a38fb071e9a118da345091547d9093a1a1e"",""deviceId"":""18f84ab6-a0a2-4b35-9584-ef5a5cdcf393"",""counter"":101,""schemaVersion"":1,""payload"":""{\""id\"":\""occ-4c4ddedb29efffc50cd4722c78688a38fb071e9a118da345091547d9093a1a1e\"",\""seriesId\"":\""book\"",\""originalSlot\"":\""2026-12-24T07:08:00\"",\""state\"":\""skipped\"",\""effectiveLocal\"":null,\""baseCounter\"":\""100\"",\""baseDevice\"":\""peer\"",\""changedLocal\"":\""2026-12-25T07:08:00\""}""},{""collection"":""reminders"",""recordId"":""restore-slot-0563e6765c266a3bdb27dbea47dc137168a54a49b0233b2f1212b751fac31338"",""deviceId"":""18f84ab6-a0a2-4b35-9584-ef5a5cdcf393"",""counter"":102,""schemaVersion"":1,""payload"":""{\""id\"":\""restore-slot-0563e6765c266a3bdb27dbea47dc137168a54a49b0233b2f1212b751fac31338\"",\""title\"":\""Книга\"",\""dueLocal\"":\""2026-12-25T06:58:00\"",\""repeat\"":\""once\"",\""active\"":true,\""repeatDay\"":null,\""repeatMonth\"":null,\""hourInterval\"":null,\""fieldRevisions\"":\""102:MThmODRhYjYtYTBhMi00YjM1LTk1ODQtZWY1YTVjZGNmMzkz;102:MThmODRhYjYtYTBhMi00YjM1LTk1ODQtZWY1YTVjZGNmMzkz;102:MThmODRhYjYtYTBhMi00YjM1LTk1ODQtZWY1YTVjZGNmMzkz\""}""},{""collection"":""reminder_occurrences"",""recordId"":""occ-c5a5d7b48c61d2e33f885dc486065c79488d98f9aa4958266a244812653d38ea"",""deviceId"":""18f84ab6-a0a2-4b35-9584-ef5a5cdcf393"",""counter"":103,""schemaVersion"":1,""payload"":""{\""id\"":\""occ-c5a5d7b48c61d2e33f885dc486065c79488d98f9aa4958266a244812653d38ea\"",\""seriesId\"":\""restore-slot-0563e6765c266a3bdb27dbea47dc137168a54a49b0233b2f1212b751fac31338\"",\""originalSlot\"":\""2026-12-25T06:58:00\"",\""state\"":\""snoozed\"",\""effectiveLocal\"":\""2026-12-25T06:58:00\""}""}],""seen"":[{""device"":""18f84ab6-a0a2-4b35-9584-ef5a5cdcf393"",""counter"":103}]}" },
+            { @"restore-slot-local", @"ph2-bb567298c789fefc88679e88d3cdcf3fe798ccb4d851d8bfc2d7ee410e14937b-1-2e5f06d373dd3e096d36688718f5eb14e48ab733f7b9d09fafab35945e4fa488.json", @"{""v"":2,""space"":""11111111-1111-4111-8111-111111111111"",""writer"":""3c88695d-867f-4bb6-b10f-872b912c7853"",""seq"":1,""records"":[{""collection"":""reminders"",""recordId"":""book"",""deviceId"":""3c88695d-867f-4bb6-b10f-872b912c7853"",""counter"":1,""schemaVersion"":1,""payload"":""{\""id\"":\""book\"",\""title\"":\""Книга\"",\""dueLocal\"":\""2026-12-27T07:07:00\"",\""repeat\"":\""once\"",\""active\"":true,\""repeatDay\"":null,\""repeatMonth\"":null,\""hourInterval\"":null,\""fieldRevisions\"":\""1:M2M4ODY5NWQtODY3Zi00YmI2LWIxMGYtODcyYjkxMmM3ODUz;1:M2M4ODY5NWQtODY3Zi00YmI2LWIxMGYtODcyYjkxMmM3ODUz;1:M2M4ODY5NWQtODY3Zi00YmI2LWIxMGYtODcyYjkxMmM3ODUz\""}""},{""collection"":""reminder_occurrences"",""recordId"":""occ-e26919af66164c318dda5293e18d0222048e47b632df58c373d3dfc1ab72197c"",""deviceId"":""3c88695d-867f-4bb6-b10f-872b912c7853"",""counter"":101,""schemaVersion"":1,""payload"":""{\""id\"":\""occ-e26919af66164c318dda5293e18d0222048e47b632df58c373d3dfc1ab72197c\"",\""seriesId\"":\""book\"",\""originalSlot\"":\""2026-12-24T07:07:00\"",\""state\"":\""skipped\"",\""effectiveLocal\"":null,\""baseCounter\"":\""100\"",\""baseDevice\"":\""peer\"",\""changedLocal\"":\""2026-12-25T07:08:00\""}""},{""collection"":""reminders"",""recordId"":""restore-slot-1c70e0f26f68b3a4945ae09f1dcb6b44ee728a467d093cfce575659dcce690c5"",""deviceId"":""3c88695d-867f-4bb6-b10f-872b912c7853"",""counter"":102,""schemaVersion"":1,""payload"":""{\""id\"":\""restore-slot-1c70e0f26f68b3a4945ae09f1dcb6b44ee728a467d093cfce575659dcce690c5\"",\""title\"":\""Книга\"",\""dueLocal\"":\""2026-12-25T06:47:00\"",\""repeat\"":\""once\"",\""active\"":true,\""repeatDay\"":null,\""repeatMonth\"":null,\""hourInterval\"":null,\""fieldRevisions\"":\""102:M2M4ODY5NWQtODY3Zi00YmI2LWIxMGYtODcyYjkxMmM3ODUz;102:M2M4ODY5NWQtODY3Zi00YmI2LWIxMGYtODcyYjkxMmM3ODUz;102:M2M4ODY5NWQtODY3Zi00YmI2LWIxMGYtODcyYjkxMmM3ODUz\""}""},{""collection"":""reminder_occurrences"",""recordId"":""occ-735509ad272e07c3360b9b0ee3250a9fb99484e776ce02241ddedff67e99e43c"",""deviceId"":""3c88695d-867f-4bb6-b10f-872b912c7853"",""counter"":103,""schemaVersion"":1,""payload"":""{\""id\"":\""occ-735509ad272e07c3360b9b0ee3250a9fb99484e776ce02241ddedff67e99e43c\"",\""seriesId\"":\""restore-slot-1c70e0f26f68b3a4945ae09f1dcb6b44ee728a467d093cfce575659dcce690c5\"",\""originalSlot\"":\""2026-12-25T06:47:00\"",\""state\"":\""moved\"",\""effectiveLocal\"":\""2026-12-25T06:47:00\""}""}],""seen"":[{""device"":""3c88695d-867f-4bb6-b10f-872b912c7853"",""counter"":103}]}" },
+            { @"restore-root", @"ph2-3f4023e36690f81fe3dc8d5f95c38f72a3a6edd145d61cc73df81fb88efe322b-1-5923a3b71c46d166b52cbe13ee38aa210a60d2b7335c5cf98a26227b7dc8aff0.json", @"{""v"":2,""space"":""11111111-1111-4111-8111-111111111111"",""writer"":""433f52fa-4ea6-4ccd-b250-d6d0a6a2990a"",""seq"":1,""records"":[{""collection"":""reminder_occurrences"",""recordId"":""occ-314cd43e03d4b2f1b3c28b22e2fe7771005d839f9655caa86e2aeca9273a2cc7"",""deviceId"":""433f52fa-4ea6-4ccd-b250-d6d0a6a2990a"",""counter"":2,""schemaVersion"":1,""payload"":""{\""id\"":\""occ-314cd43e03d4b2f1b3c28b22e2fe7771005d839f9655caa86e2aeca9273a2cc7\"",\""seriesId\"":\""book\"",\""originalSlot\"":\""2026-12-14T08:00:00\"",\""state\"":\""completed\"",\""effectiveLocal\"":\""2026-12-14T08:05:00\""}""},{""collection"":""reminders"",""recordId"":""book"",""deviceId"":""8499bb14-c0e9-48bf-b9f7-f9f61999aaa1"",""counter"":2,""schemaVersion"":1,""payload"":null},{""collection"":""reminders"",""recordId"":""restore-7c242f5a02aed22ba3a2c8e156e05bc22f87189993accfffc12f648d334babe2"",""deviceId"":""433f52fa-4ea6-4ccd-b250-d6d0a6a2990a"",""counter"":3,""schemaVersion"":1,""payload"":""{\""id\"":\""restore-7c242f5a02aed22ba3a2c8e156e05bc22f87189993accfffc12f648d334babe2\"",\""title\"":\""Книга\"",\""dueLocal\"":\""2026-12-13T08:00:00\"",\""repeat\"":\""daily\"",\""active\"":true,\""repeatDay\"":null,\""repeatMonth\"":null,\""hourInterval\"":null,\""fieldRevisions\"":\""3:NDMzZjUyZmEtNGVhNi00Y2NkLWIyNTAtZDZkMGE2YTI5OTBh;3:NDMzZjUyZmEtNGVhNi00Y2NkLWIyNTAtZDZkMGE2YTI5OTBh;3:NDMzZjUyZmEtNGVhNi00Y2NkLWIyNTAtZDZkMGE2YTI5OTBh\""}""},{""collection"":""reminder_occurrences"",""recordId"":""occ-13808cc1baa16f49370d18659008208dbb9fcfb29995bafca3a2698d81d35151"",""deviceId"":""433f52fa-4ea6-4ccd-b250-d6d0a6a2990a"",""counter"":4,""schemaVersion"":1,""payload"":""{\""id\"":\""occ-13808cc1baa16f49370d18659008208dbb9fcfb29995bafca3a2698d81d35151\"",\""seriesId\"":\""restore-7c242f5a02aed22ba3a2c8e156e05bc22f87189993accfffc12f648d334babe2\"",\""originalSlot\"":\""2026-12-14T08:00:00\"",\""state\"":\""completed\"",\""effectiveLocal\"":\""2026-12-14T08:05:00\""}""}],""seen"":[{""device"":""433f52fa-4ea6-4ccd-b250-d6d0a6a2990a"",""counter"":4},{""device"":""8499bb14-c0e9-48bf-b9f7-f9f61999aaa1"",""counter"":2}]}" }
+        };
+        for(int i=0;i<fixtures.GetLength(0);i++)
+        {
+            string label=fixtures[i,0],name=fixtures[i,1],raw=fixtures[i,2],space="11111111-1111-4111-8111-111111111111";
+            var source=ReminderSnapshotV2.Decode(space,name,raw);
+            var restored=source.Records.Single(r=>r.Collection=="reminders"&&r.RecordId.StartsWith("restore-",StringComparison.Ordinal));
+            var wire=ReminderSyncPayload.DecodeSeries(restored);
+            foreach(bool missing in label=="restore-root"?new[]{false}:new[]{false,true})
+            {
+                root=new Cloud{Child=new Cloud()};
+                root.Files[ReminderSyncSpace.ObjectName]=new ReminderSyncSpace{SpaceId=space}.Encode();
+                if(missing)
+                {
+                    var incomplete=ReminderSnapshotV2.Create(space,source.Writer,source.Sequence,source.Records.Where(r=>r.RecordId!=restored.RecordId&&
+                        (r.Collection!="reminder_occurrences"||ReminderSlotAction.Decode(r).Series!=restored.RecordId)).ToList());
+                    var body=incomplete.Encode();root.Child.Files[incomplete.Name(body)]=body;
+                }
+                else root.Child.Files[name]=raw;
+                string testId="android-manual-"+label+(missing?"-missing":"");
+                var db=Join(testId,false);var sync=new ReminderSyncClient(db,root);
+                ReminderSyncPassResult pass=null;
+                for(int j=0;j<4;j++)pass=sync.Synchronize();
+                if(missing)
+                {
+                    Check(pass.SkippedOccurrences>0&&!Read(db).Reminders.Any(r=>r.Id==restored.RecordId),"missing detached choice proof suppressed unmatched historical action");
+                    continue;
+                }
+                Check(pass.PendingCount==0&&pass.ConflictCount==0&&pass.SkippedOccurrences==0,
+                    "native Android manual choice not settled "+label+" pending "+pass.PendingCount+" conflicts "+pass.ConflictCount+" skipped "+pass.SkippedOccurrences);
+                var doc=Read(db);
+                var item=doc.Reminders.Single(r=>r.Id==restored.RecordId);
+                Check(item.Title==wire.Title&&doc.Reminders.Count(r=>r.Id==restored.RecordId)==1,"native Android restored root lost or duplicated");
+                var old=source.Records.Single(r=>r.Collection=="reminders"&&r.RecordId=="book");
+                if(old.Payload==null) Check(!doc.Reminders.Any(r=>r.Id=="book"||r.ParentId=="book"),"native Android old deleted root resurrected");
+                else
+                {
+                    Check(doc.Reminders.Count(r=>r.Id=="book")==1&&!ReminderStore.IsTaskClosed(item)&&item.DueLocal==wire.DueLocal,
+                        "native Android detached open task was lost or reclosed");
+                    DateTime due;
+                    if(ReminderStore.TryParse(item.DueLocal,out due)&&due<=DateTime.Now)
+                        Check(!item.PendingAlert&&item.OnceDeliveryConsumed==true,"native Android detached overdue action replayed notification");
+                }
+                Console.WriteLine("PASS actual native Android explicit choice "+label+" and replay");
+            }
         }
     }
 
@@ -1522,5 +1581,6 @@ internal static class SnapshotProbe
         ExplicitQueuedDeletionChoices();
         ExplicitQueuedOccurrenceChoices();
         ExplicitConcurrentSuccessorChoices();
+        AndroidManualPeer();
     }
 }
