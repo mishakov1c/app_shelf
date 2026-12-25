@@ -3874,6 +3874,11 @@ public static partial class IndependentAudit
                 row.Style != null && row.Style.Triggers.Count != 0,
                 "Hover is not a whole reminder row");
             CheckInteractionLayers(checks[0], "Ring", "Desktop ring lost hover, press or keyboard focus");
+            var floatingTitle=Controls<Button>(row).Single(x=>x.Content is TextBlock);
+            var floatingHint=((ToolTip)floatingTitle.ToolTip).Content as TextBlock;
+            Assert(floatingHint!=null && floatingHint.Text.Contains(((TextBlock)floatingTitle.Content).Text) &&
+                floatingHint.TextWrapping==TextWrapping.Wrap && floatingHint.MaxWidth<=300,
+                "Compact view does not preserve a bounded full task tooltip");
             var floatingMore=Controls<Button>(row).Single(x=>AutomationProperties.GetAutomationId(x)=="floating-reminder-more");
             WidgetMouse((Grid)row.Child, UIElement.MouseEnterEvent);
             Click(floatingMore); Drain();

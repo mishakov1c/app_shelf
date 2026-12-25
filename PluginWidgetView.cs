@@ -2466,7 +2466,13 @@ namespace AppShelf
                 clock.TextAlignment = TextAlignment.Right;
                 clock.Margin = new Thickness(0, 0, 1, 0);
                 Grid.SetColumn(clock, 4);
-                clock.ToolTip = CompactPlanHint(slot, description);
+                clock.ToolTip = new ToolTip {
+                    Content = new TextBlock { Text = CompactPlanHint(slot, description), MaxWidth = 290,
+                        TextWrapping = TextWrapping.Wrap, Foreground = hintText, FontSize = 13 },
+                    Padding = new Thickness(7, 5, 7, 5), Foreground = hintText,
+                    Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : FluentUi.SurfaceRaised,
+                    BorderBrush = StrokeBrush
+                };
                 var markers = CompactPlanMarkers(slot, QuietTime);
                 Grid.SetColumn(markers, 3); row.Children.Add(markers);
                 AutomationProperties.SetAutomationId(clock, "reminder-widget-time");
@@ -2487,6 +2493,13 @@ namespace AppShelf
                 DateTime now = ReminderWidgetClock();
                 if (displayedDay != now.Date) scroll.ScrollToTop();
                 displayedDay = now.Date;
+                foreach (UIElement item in rows.Children)
+                {
+                    var oldBorder = item as Border;
+                    var oldRow = oldBorder == null ? null : oldBorder.Child as Grid;
+                    if (oldRow != null && oldRow.ContextMenu != null)
+                        oldRow.ContextMenu.IsOpen = false;
+                }
                 rows.Children.Clear();
                 add.IsEnabled = owner._remindersCanSave && owner._reminderDocument != null;
                 overdue.Visibility = Visibility.Collapsed;
@@ -4971,7 +4984,14 @@ namespace AppShelf
                     ":" + x.Due.Ticks + ":" + x.IsLateAt(now) + ":" + (x.Expected.Title ?? "").Length + ":" + x.Expected.Title + ":" + x.Expected.Repeat + ":" + x.Expected.ParentId +
                     ":" + x.Expected.MovedByUser + ":" + x.Expected.Snoozed + ":" + x.Expected.OriginalDueLocal));
                 if (key == snapshot) return;
-                snapshot = key; tasks.Children.Clear();
+                snapshot = key;
+                foreach (UIElement item in tasks.Children)
+                {
+                    var oldRow = item as Border;
+                    if (oldRow != null && oldRow.ContextMenu != null)
+                        oldRow.ContextMenu.IsOpen = false;
+                }
+                tasks.Children.Clear();
                 if (open.Count == 0) tasks.Children.Add(Text(UiLanguage.T("На сегодня дел нет", "Nothing left today"), 12, muted));
                 foreach (PlanSlot slot in open)
                 {
@@ -5008,7 +5028,15 @@ namespace AppShelf
                         FontSize = 12, TextWrapping = TextWrapping.NoWrap };
                     string description = time.Text + " · " + label;
                     string tooltip = CompactPlanHint(slot, description);
-                    SetTip(title, tooltip); SetTip(time, tooltip);
+                    foreach (FrameworkElement element in new FrameworkElement[] { title, time })
+                    {
+                        var hint = CreateFloatingToolTip(tooltip);
+                        hint.Content = new TextBlock { Text = tooltip, MaxWidth = 290,
+                            TextWrapping = TextWrapping.Wrap, Foreground = fg, FontSize = 13 };
+                        element.ToolTip = hint;
+                        ToolTipService.SetShowsToolTipOnKeyboardFocus(element, true);
+                        ToolTipService.SetShowOnDisabled(element, true);
+                    }
                     Grid.SetColumn(title, 1); row.Children.Add(title);
                     var markers = CompactPlanMarkers(slot, muted);
                     Grid.SetColumn(markers, 3); row.Children.Add(markers);
