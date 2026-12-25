@@ -5766,8 +5766,8 @@ namespace AppShelf
                         AddSeriesConflict(journal,current,entry,remote,conflict.Code);
                     }
                 }
-                pending=ReconcileHistoricalQueue(db,current,journal,result,pending,views);
-                MergeSlots(db,current,journal,groups,result,pending);
+                var checkedPending=ReconcileHistoricalQueue(db,current,journal,result,pending,views);
+                MergeSlots(db,current,journal,groups,result,checkedPending);
                 // First-sync confirmation imports schedules before occurrences.
                 // Never arm a restored row in that gap or after an incomplete pass.
                 if(result.SkippedOccurrences==0&&result.Conflicts.Count==0)
