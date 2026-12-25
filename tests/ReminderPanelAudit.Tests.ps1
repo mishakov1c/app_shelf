@@ -4131,6 +4131,9 @@ public static partial class IndependentAudit
                 LocalState="snoozed",LocalEffective=ReminderStore.ToValue(DateTime.Today.AddHours(12)),
                 RemoteState="moved",RemoteEffective=ReminderStore.ToValue(DateTime.Today.AddHours(15)),
                 RemoteChoiceUnavailable="schedule-outdated",LocalDevice="fixture-device",Detected=DateTime.UtcNow.Ticks};
+            var deletionAction=new SqliteReminderStore.ReminderSyncConflictDisplay{Kind="occurrence",LocalState="snoozed",
+                RemoteObject="synthetic-tombstone",RemoteState=null};
+            Assert(ReminderConflictText.ChoiceFields(deletionAction).Any(x=>x.Cloud=="Удалено"),"Cloud tombstone displayed as no action");
             var fields=ReminderConflictText.ChoiceFields(row);
             Assert(fields.Count==2&&fields.Any(x=>x.Label=="Срок")&&fields.Any(x=>x.Label=="Повторение"),"Conflict diff did not isolate changed fields");
             var listing=new List<SqliteReminderStore.ReminderSyncConflictDisplay>{row,blocked,action};

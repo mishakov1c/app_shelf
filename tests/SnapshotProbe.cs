@@ -764,14 +764,26 @@ internal static class SnapshotProbe
             // classify an invalid incoming old action as already accepted.
             result=other.Synchronize();
             Check(result.SkippedOccurrences>=1,"missing baseline allowed historical suppression");
+            Console.WriteLine("PASS {0}: five pre-anchor cloud terminal winners, four proved already accepted, missing causal chain remains, no domain or journal deletion, restart and missing head safe",label);
+            // Explicitly delete the entire series through ordinary local
+            // persistence, not by rewriting the queue or cloud. Once that
+            // tombstone is verified, old slots must not resurrect or block.
+            string warning; bool safe; var deleted=db.Load(out warning,out safe); Check(safe,"restarted fixture not writable");
+            deleted.Reminders.RemoveAll(row=>row.Id=="synthetic-once"||row.ParentId=="synthetic-once");
+            db.Save(deleted);
+            var deletion=client.Synchronize(); var remoteDeletion=other.Synchronize();
+            var converged=client.Synchronize();
+            Check(deletion.PendingCount==0&&remoteDeletion.ConflictCount==0&&converged.SkippedOccurrences==0&&
+                Read(db).Reminders.Count==0&&Read(peer).Reminders.Count==0,
+                "explicit series tombstone failed to retire stale cloud closure without resurrection");
+            Console.WriteLine("PASS {0}: converged explicit root tombstone clears historical cloud mismatch, no resurrection",label);
             // An incomplete listing must fail closed; no deletion/acknowledgment.
             var victim=root.Child.Files.First(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).Key;
             root.Child.DelayedListing=root.Child.Files.Keys.Where(k=>k!=victim).ToList();
             Fails(delegate { client.Synchronize(); });
-            Check(db.PendingChangeCount()==0&&ReminderInitialSeriesSync.SameDocument(before,Read(db)),
+            Check(db.PendingChangeCount()==0&&Read(db).Reminders.Count==0,
                 "missing inventory changed local reminders");
             root.Child.DelayedListing=null;
-            Console.WriteLine("PASS {0}: five pre-anchor cloud terminal winners, four proved already accepted, missing causal chain remains, no domain or journal deletion, restart and missing head safe",label);
         }
     }
 
@@ -826,6 +838,161 @@ internal static class SnapshotProbe
             Console.WriteLine("PASS {0}: exact past terminal allows new same-ID future root, unconfirmed delivery stays conflicted",label);
         }
     }
+
+    private static void RecurringToOnceCloud()
+    {
+        foreach(bool active in new[]{false,true})
+        foreach(bool projected in new[]{false,true})
+        {
+        string label=(active?"active-":"v2-")+(projected?"cross-author-with-child":"same-author-no-child");
+        root=new Cloud{Child=new Cloud()};
+        string path=Path.Combine(dir,"recurring-to-once-"+label+".sqlite");
+        DateTime anchor=DateTime.Today.AddDays(-5).AddHours(9),next=DateTime.Today.AddDays(3).AddHours(9);
+        var doc=new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem{Id="synthetic-recurring-conversion",Title="Synthetic conversion",Repeat="daily",
+            Active=true,ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor)});
+        SqliteReminderStore.Create(path,doc);
+        var db=new SqliteReminderStore(path); var client=new ReminderSyncClient(db,root);
+        client.ConfirmFirstSync(client.PrepareFirstSync(path+".backup")); client.Synchronize();
+        var peer=Join("recurring-to-once-peer-"+label,false); var other=new ReminderSyncClient(peer,root);
+        client.Synchronize(); other.Synchronize();
+        foreach(var database in new[]{db,peer})
+        {
+            var ready=Read(database); var item=ready.Reminders.Single();
+            item.SyncAnchorLocal=ReminderStore.ToValue(anchor);
+            item.DueLocal=ReminderStore.ToValue(DateTime.Today.AddDays(1).AddHours(9));
+            database.Save(ready);
+            Check(database.PendingChangeCount()==0,"recurrence cursor-only update generated wire edit");
+        }
+        client.Synchronize(); other.Synchronize();
+        if(active)
+        {
+            client.PrepareInboxActivation();other.Synchronize();client.MarkInboxReady();other.MarkInboxReady();
+            client.ActivateInbox();other.Synchronize();client.Synchronize();
+            Check(db.CanEditInbox()&&peer.CanEditInbox(),"recurrence active gate");
+        }
+        var terminal=RemoteTerminal(TerminalAction("synthetic-recurring-conversion",anchor.AddDays(2),"skipped"),150);
+        string space=db.ReadSyncBinding(); var state=db.LoadSnapshots(space); var peerState=peer.LoadSnapshots(space);
+        foreach(string file in new[]{path,Path.Combine(dir,"recurring-to-once-peer-"+label+".sqlite")})
+        using(var sql=new ReminderSqlConnection(file,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;");var journal=new ReminderSqlSyncJournal(sql);
+            journal.ApplyRemote(terminal,delegate {});sql.Exec("COMMIT;");
+        }
+        foreach(var pair in root.Child.Files.ToList())
+        {
+            var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+            if(old.Control) continue;
+            var newer=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,old.Records.Concat(new[]{terminal}).ToList());
+            newer.Version=old.Version; newer.Gate=old.Gate;
+            string raw=newer.Encode(),name=newer.Name(raw);
+            root.Child.Files.Remove(pair.Key);root.Child.Files[name]=raw;
+            foreach(var data in new[]{state,peerState})
+            {
+                data.Remove(pair.Key);data[name]=raw;if(data["own"]==pair.Key)data["own"]=name;
+            }
+        }
+        db.SaveSnapshots(state,null);peer.SaveSnapshots(peerState,null);
+        if(projected)
+            foreach(var database in new[]{db,peer})
+            {
+                var value=Read(database);
+                value.Reminders.Add(new ReminderItem {Id=terminal.RecordId,ParentId="synthetic-recurring-conversion",Title="Synthetic closed child",
+                    Repeat="once",OccurrenceRepeat="daily",Active=false,ExplicitlyActive=true,TaskSkipped=true,TaskCompleted=false,SkipReason="manual",
+                    DueLocal=ReminderStore.ToValue(anchor.AddDays(2)),OriginalDueLocal=ReminderStore.ToValue(anchor.AddDays(2))});
+                database.Save(value); Check(database.PendingChangeCount()==0,"exact closed child generated a new record");
+            }
+        Check(client.Synchronize().SkippedOccurrences==0&&other.Synchronize().SkippedOccurrences==0,
+            "old terminal not accepted for original recurrence");
+        // A local author supersedes its own schedule in the no-child case.
+        // In the closed-projection case the other author publishes a new
+        // schedule while carrying the exact original root from its peer.
+        var author=projected?peer:db;var authorClient=projected?other:client;var oppositeClient=projected?client:other;
+        var changed=Read(author);var previous=changed.Reminders.Single(x=>String.IsNullOrEmpty(x.ParentId));
+        changed.Reminders[changed.Reminders.IndexOf(previous)]=new ReminderItem{Id=previous.Id,Title=previous.Title,Repeat="once",Active=true,
+            ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(next)};
+        author.Save(changed);authorClient.Synchronize();oppositeClient.Synchronize();
+        var first=client.Synchronize();var second=other.Synchronize();
+        var left=Read(db).Reminders.Single(x=>String.IsNullOrEmpty(x.ParentId)); var right=Read(peer).Reminders.Single(x=>String.IsNullOrEmpty(x.ParentId));
+        Console.WriteLine("REPEAT-ONCE DIAG {0}: skip {1}/{2} conflicts {3}/{4} pending {5}/{6}, repeat {7}/{8}, due {9}/{10}, expected {11}, rows {12}/{13}",label,
+            first.SkippedOccurrences,second.SkippedOccurrences,first.ConflictCount,second.ConflictCount,first.PendingCount,second.PendingCount,
+            left.Repeat,right.Repeat,left.DueLocal,right.DueLocal,ReminderStore.ToValue(next),Read(db).Reminders.Count,Read(peer).Reminders.Count);
+        Check(first.SkippedOccurrences==0&&second.SkippedOccurrences==0&&first.ConflictCount==0&&second.ConflictCount==0&&
+            left.Repeat=="once"&&right.DueLocal==ReminderStore.ToValue(next),
+            "repeat-to-once conversion did not converge with expected historical proof status");
+        if(projected) Check(Read(db).Reminders.Any(x=>x.Id==terminal.RecordId&&x.TaskSkipped)&&
+            Read(peer).Reminders.Any(x=>x.Id==terminal.RecordId&&x.TaskSkipped),"closed child row altered");
+        // A third writer whose older schedule was never observed must
+        // not be accepted merely because its Lamport counter is smaller.
+        var heads=root.Child.Files.Select(pair=>ReminderSnapshotV2.Decode(space,pair.Key,pair.Value)).Where(head=>!head.Control).ToList();
+        var all=heads.SelectMany(head=>head.Records).ToList();
+        var groups=all.GroupBy(row=>row.Collection+"\n"+row.RecordId).ToDictionary(g=>g.Key,g=>g.ToList(),StringComparer.Ordinal);
+        ReminderSyncEnvelope settled;
+        using(var sql=new ReminderSqlConnection(path,2))
+        { sql.Exec("BEGIN IMMEDIATE;");settled=new ReminderSqlSyncJournal(sql).Current("reminders","synthetic-recurring-conversion");sql.Exec("COMMIT;"); }
+        var proof=new ReminderFieldMerge.Views();proof.PrepareHistoricalCloud();
+        foreach(var head in heads)proof.ObserveTerminalHead(head);
+        Check(proof.HistoricalCloudProof(terminal,settled,groups),"exact current heads do not prove historical terminal");
+        var stale=ReminderSyncSeries.Project(new ReminderItem{Id=settled.RecordId,Title="Unseen competing root",Repeat="daily",
+            Active=true,ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor.AddDays(-1))});
+        var rival=new ReminderSyncEnvelope{Collection="reminders",RecordId=settled.RecordId,DeviceId="unseen-third-author",
+            Counter=2,SchemaVersion=1,Payload=stale.Encode()};
+        var third=ReminderSnapshotV2.Create(space,"unseen-third-head",1,new List<ReminderSyncEnvelope>{rival,terminal});
+        third.Version=heads[0].Version;third.Gate=heads[0].Gate;
+        proof.ObserveTerminalHead(third);
+        Check(!proof.HistoricalCloudProof(terminal,settled,groups),"unseen cross-author lower schedule falsely dismissed");
+        Func<ReminderFieldMerge.Views> verified=delegate {
+            var value=new ReminderFieldMerge.Views();value.PrepareHistoricalCloud();
+            foreach(var head in heads)value.ObserveTerminalHead(head);return value;
+        };
+        var missingCurrent=new ReminderFieldMerge.Views();missingCurrent.PrepareHistoricalCloud();missingCurrent.ObserveTerminalHead(third);
+        Check(!missingCurrent.HistoricalCloudProof(terminal,settled,groups),"missing authoritative schedule head was accepted");
+        var conflicting=ReminderSyncPayload.DecodeSeries(settled);
+        conflicting.DueLocal=ReminderStore.ToValue(anchor);
+        var sameStamp=new ReminderSyncEnvelope{Collection="reminders",RecordId=settled.RecordId,DeviceId=settled.DeviceId,
+            Counter=settled.Counter,SchemaVersion=1,Payload=conflicting.Encode()};
+        var badHead=ReminderSnapshotV2.Create(space,"same-stamp-contradictory-head",1,new List<ReminderSyncEnvelope>{sameStamp,terminal});
+        badHead.Version=heads[0].Version;badHead.Gate=heads[0].Gate;
+        proof=verified();proof.ObserveTerminalHead(badHead);
+        Check(!proof.HistoricalCloudProof(terminal,settled,groups),"same schedule revision with a competing rule accepted");
+        string scheduleStamp=ReminderFieldMerge.Revisions(settled,ReminderSyncPayload.DecodeSeries(settled))[1];
+        int colon=scheduleStamp.IndexOf(':');
+        string scheduleAuthor=System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(scheduleStamp.Substring(colon+1)));
+        long scheduleCounter=Int64.Parse(scheduleStamp.Substring(0,colon),System.Globalization.CultureInfo.InvariantCulture);
+        var laterTitle=new ReminderSyncEnvelope{Collection="reminders",RecordId=settled.RecordId,DeviceId=scheduleAuthor,
+            Counter=scheduleCounter+100,SchemaVersion=1};
+        string older=(scheduleCounter-1).ToString(System.Globalization.CultureInfo.InvariantCulture)+scheduleStamp.Substring(colon);
+        stale.FieldRevisions=ReminderFieldMerge.Revision(laterTitle)+";"+older+";"+older;
+        laterTitle.Payload=stale.Encode();
+        var unrelated=ReminderSnapshotV2.Create(space,"later-unrelated-title-head",1,new List<ReminderSyncEnvelope>{laterTitle,terminal});
+        unrelated.Version=heads[0].Version;unrelated.Gate=heads[0].Gate;
+        proof=verified();proof.ObserveTerminalHead(unrelated);
+        Check(!proof.HistoricalCloudProof(terminal,settled,groups),"later unrelated envelope obscured inconsistent old author schedule");
+        var malformed=new ReminderSyncEnvelope{Collection="reminders",RecordId=settled.RecordId,DeviceId="bad-synthetic-root",
+            Counter=1,SchemaVersion=1,Payload="{}"};
+        var malformedHead=ReminderSnapshotV2.Create(space,"malformed-root-head",1,new List<ReminderSyncEnvelope>{malformed,terminal});
+        malformedHead.Version=heads[0].Version;malformedHead.Gate=heads[0].Gate;
+        proof=verified();proof.ObserveTerminalHead(malformedHead);
+        Fails(delegate { proof.HistoricalCloudProof(terminal,settled,groups); });
+        var restarted=new SqliteReminderStore(path);var restartClient=new ReminderSyncClient(restarted,root);
+        var idempotent=restartClient.Synchronize();
+        Check(idempotent.SkippedOccurrences==0&&idempotent.ConflictCount==0&&idempotent.PendingCount==0&&
+            ReminderInitialSeriesSync.SameDocument(Read(db),Read(restarted)),"restart changed historical conversion");
+        if(projected)
+        {
+            string warning;bool safe;var changedChild=restarted.Load(out warning,out safe);Check(safe,"restart fixture writable");
+            var child=changedChild.Reminders.Single(x=>x.Id==terminal.RecordId);
+            child.TaskSkipped=false;child.TaskCompleted=true;child.SkipReason=null;child.CompletedLocal=child.DueLocal;
+            restarted.Save(changedChild);
+            var pending=restarted.ReadPendingChanges(Int32.MaxValue).Single(row=>row.RecordId==terminal.RecordId);
+            var unresolved=restartClient.Synchronize();
+            Check(unresolved.SkippedOccurrences>=1&&restarted.ReadPendingChanges(Int32.MaxValue).Any(row=>row.SameEnvelope(pending)),
+                "changed local historical action silently suppressed or acknowledged");
+        }
+        Console.WriteLine("PASS actual repeat-to-once {0}: zero unmatched, exact identity/closed row retained, restart and unseen third schedule/pending projection fail closed",label);
+        }
+    }
+
     private static void Run()
     {
         dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
@@ -989,5 +1156,6 @@ internal static class SnapshotProbe
         HistoricalQueueReconciliation();
         HistoricalCloudClosures();
         ClosedRootReplan();
+        RecurringToOnceCloud();
     }
 }

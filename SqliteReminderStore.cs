@@ -679,6 +679,8 @@ namespace AppShelf
                     !ReminderStore.TryParse(action.Original,out original)||!ReminderStore.TryParse(action.Effective??action.Original,out effective)||
                     !ReminderStore.TryParse(rule.DueLocal,out anchor)||original>=anchor||effective>=anchor) return false;
                 string schedule=Revisions(settledRoot,rule)[1];
+                var currentHeads=new List<List<ReminderSyncEnvelope>>();
+                var staleHeads=new List<Tuple<string,List<ReminderSyncEnvelope>>>();
                 foreach(var head in terminalHeads)
                 {
                     List<ReminderSyncEnvelope> roots,slots;
@@ -688,8 +690,19 @@ namespace AppShelf
                     var merged=Merge(roots,out derived);
                     if(merged==null||merged.Payload==null) return false;
                     var peer=ReminderSyncPayload.DecodeSeries(merged);
-                    if(!Equal(rule,peer,1)||rule.Active!=peer.Active||schedule!=Revisions(merged,peer)[1]||
-                        !winner.SameEnvelope(Latest(slots))) return false;
+                    string peerSchedule=Revisions(merged,peer)[1];
+                    if(rule.Active!=peer.Active||!winner.SameEnvelope(Latest(slots))) return false;
+                    if(Equal(rule,peer,1)&&schedule==peerSchedule) currentHeads.Add(roots);
+                    else
+                    {
+                        // A read-only peer intentionally does not republish merely
+                        // superseded root fields. Its older schedule is admissible
+                        // ONLY if it actually scheduled the old slot, and the
+                        // authoritative published schedule demonstrably supersedes it.
+                        if(peer.IsInbox||peer.ScheduleEpoch!=action.ScheduleEpoch||
+                            Compare(schedule,peerSchedule)<=0||!ReminderSlotAction.Scheduled(peer.ToLocalCandidate(),original)) return false;
+                        staleHeads.Add(Tuple.Create(peerSchedule,roots));
+                    }
                     foreach(var competing in slots)
                     {
                         var prior=ReminderSlotAction.Decode(competing);
@@ -697,6 +710,33 @@ namespace AppShelf
                         if(ReminderSlotAction.Same(prior,action)) continue;
                         if(!SqliteReminderStore.IsCausallyBefore(competing.Counter,competing.DeviceId,winner,inventory,null)) return false;
                     }
+                }
+                if(currentHeads.Count==0) return false;
+                string scheduleAuthor=Author(schedule);
+                long scheduleCounter=Counter(schedule);
+                bool sourcePresent=false;
+                foreach(var current in currentHeads)
+                    if(current.Exists(row=>row.DeviceId==scheduleAuthor&&row.Payload!=null&&
+                        Revisions(row,ReminderSyncPayload.DecodeSeries(row))[1]==schedule)) { sourcePresent=true; break; }
+                if(!sourcePresent) return false;
+                foreach(var stale in staleHeads)
+                {
+                    // Same writer superseding its own schedule revision is
+                    // monotonic. For different authors require an authoritative
+                    // current head carrying the exact stale root envelopes,
+                    // not only a larger unrelated Lamport counter.
+                    if(scheduleAuthor==Author(stale.Item1))
+                    {
+                        // An older view may have unrelated field revisions, but
+                        // the actual schedule author must not have published a
+                        // later envelope still carrying that older schedule.
+                        if(stale.Item2.Exists(row=>row.DeviceId==scheduleAuthor&&row.Counter>scheduleCounter)) return false;
+                        continue;
+                    }
+                    bool observed=false;
+                    foreach(var current in currentHeads)
+                        if(!stale.Item2.Exists(old=>!current.Exists(now=>old.SameEnvelope(now)))) { observed=true; break; }
+                    if(!observed) return false;
                 }
                 return true;
             }
@@ -5548,12 +5588,15 @@ namespace AppShelf
             // A sequence of offline changes can have several unpublished links.
             var queued=new HashSet<string>(StringComparer.Ordinal);
             var pendingIds=new HashSet<string>(StringComparer.Ordinal);
+            var pendingSeriesActions=new HashSet<string>(StringComparer.Ordinal);
             foreach(var entry in pending)
             {
                 // Include tombstones and series edits in the history-only
                 // classification. These must never be hidden by a local row.
                 pendingIds.Add(entry.RecordId);
                 if(entry.Collection!=collection||entry.Payload==null) continue;
+                var queuedAction=ReminderSlotAction.Decode(entry);
+                if(queuedAction!=null) pendingSeriesActions.Add(queuedAction.Series);
                 queued.Add(entry.RecordId);
                 keys.Add(entry.RecordId);
                 List<ReminderSyncEnvelope> history;
@@ -5608,12 +5651,18 @@ namespace AppShelf
                 // The exact accepted terminal baseline and all current heads must
                 // prove the old one-off closure. Never acknowledge or discard a
                 // pending/ambiguous action, delete a cloud record or modify a row.
+                bool noOldProjection=local==null&&row==null;
+                bool acceptedClosedProjection=local!=null&&row!=null&&row.ParentId==identity.Series&&
+                    row.OriginalDueLocal==identity.Original&&!row.Active&&!row.PendingAlert&&!row.AwaitingRestoreCheck&&!row.SyncLocalOnly&&
+                    !InboxHeld(db,row.Id)&&row.ScheduleEpoch==identity.ScheduleEpoch&&ReminderStore.IsTaskClosed(row)&&
+                    IsPastClosedLocalAction(row,local)&&ReminderSlotAction.Same(local,incoming);
                 if(views!=null&&remote!=null&&remote.SameEnvelope(baseline)&&incoming!=null&&
-                    local==null&&row==null&&!ambiguous.Contains(id)&&!pendingIds.Contains(id)&&!pendingIds.Contains(identity.Series)&&
+                    (noOldProjection||acceptedClosedProjection)&&!pendingSeriesActions.Contains(identity.Series)&&!ambiguous.Contains(id)&&!pendingIds.Contains(id)&&!pendingIds.Contains(identity.Series)&&
                     series!=null&&series.Payload!=null&&roots.TryGetValue(identity.Series,out root)&&
                     root.Repeat=="once"&&!root.SyncLocalOnly&&!root.AwaitingRestoreCheck&&!InboxHeld(db,root.Id)&&
                     root.ScheduleEpoch==identity.ScheduleEpoch&&!ReminderStore.IsInbox(root)&&
-                    !doc.Reminders.Exists(child=>child.ParentId==root.Id&&(child.OriginalDueLocal==identity.Original||child.DueLocal==identity.Original))&&
+                    !doc.Reminders.Exists(child=>!Object.ReferenceEquals(child,row)&&child.ParentId==root.Id&&
+                        (child.OriginalDueLocal==identity.Original||child.DueLocal==identity.Original))&&
                     journal.FindConflict(id)==null&&journal.FindConflict(identity.Series)==null&&
                     journal.FindSeriesConflict(id)==null&&journal.FindSeriesConflict(identity.Series)==null&&
                     views.HistoricalCloudProof(remote,series,groups))

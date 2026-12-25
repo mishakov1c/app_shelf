@@ -2088,12 +2088,15 @@ namespace AppShelf
             { if(!String.Equals(local,cloud,StringComparison.Ordinal)) fields.Add(new ChoiceField(label,local,cloud)); };
             if(row.Kind!="series")
             {
-                add(UiLanguage.T("Действие","Action"),Action(row.LocalState,row.LocalEffective),Action(row.RemoteState,row.RemoteEffective));
+                string localAction=Action(row.LocalState,row.LocalEffective);
+                string cloudAction=row.RemoteState==null&&!String.IsNullOrEmpty(row.RemoteObject)&&row.RemoteChoiceUnavailable==null
+                    ?UiLanguage.T("Удалено","Deleted"):Action(row.RemoteState,row.RemoteEffective);
+                add(UiLanguage.T("Действие","Action"),localAction,cloudAction);
                 if(fields.Count==0&&row.LocalEffective!=row.RemoteEffective)
                     add(UiLanguage.T("Срок срабатывания","Occurrence due"),row.LocalEffective==null?"—":Slot(row.LocalEffective),
                         row.RemoteEffective==null?"—":Slot(row.RemoteEffective));
                 if(fields.Count==0) fields.Add(new ChoiceField(UiLanguage.T("Состояние","State"),
-                    Action(row.LocalState,row.LocalEffective),Action(row.RemoteState,row.RemoteEffective)));
+                    localAction,cloudAction));
                 return fields;
             }
             var a=DisplaySeries(row,true); var b=DisplaySeries(row,false);
@@ -2124,8 +2127,8 @@ namespace AppShelf
             }
             if((mask&4)!=0) add(UiLanguage.T("Активность","Activity"),a.Active?UiLanguage.T("Включено","Enabled"):UiLanguage.T("Выключено","Disabled"),
                 b.Active?UiLanguage.T("Включено","Enabled"):UiLanguage.T("Выключено","Disabled"));
-            if(fields.Count==0) fields.Add(new ChoiceField(UiLanguage.T("Расписание","Schedule"),
-                a.IsInbox?"Inbox":Slot(a.DueLocal),b.IsInbox?"Inbox":Slot(b.DueLocal)));
+            if(fields.Count==0) fields.Add(new ChoiceField(UiLanguage.T("Видимые параметры","Visible settings"),
+                UiLanguage.T("Совпадают","Match"),UiLanguage.T("Совпадают","Match")));
             return fields;
         }
         internal static string Explanation(SqliteReminderStore.ReminderSyncConflictDisplay row)
