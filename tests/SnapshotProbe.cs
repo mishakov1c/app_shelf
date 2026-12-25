@@ -678,6 +678,190 @@ internal static class SnapshotProbe
         Console.WriteLine("PASS incomplete/shared-proof/contradictory/current-day/pending-chain/pending-root/nonterminal/stale-epoch negatives preserve existing safety");
     }
 
+    private static ReminderSyncEnvelope AlternateTerminal(ReminderSyncEnvelope old,string author,long counter,
+        Action<ReminderSlotAction> change=null)
+    {
+        var action=ReminderSlotAction.Decode(old);
+        if(change!=null) change(action);
+        var candidate=RemoteTerminal(action,counter); candidate.DeviceId=author;
+        return candidate;
+    }
+    private static void TerminalHistoryProof()
+    {
+        DateTime past=DateTime.Today.AddDays(-2).AddHours(12);
+        foreach(string epoch in new[]{null,Guid.NewGuid().ToString("D")})
+        foreach(string state in new[]{"skipped","completed"})
+        {
+            var slot=TerminalAction("history-equivalent",past,state,epoch);
+            slot.BaseCounter="600"; slot.BaseDevice="base-peer"; slot.ChangedLocal=ReminderStore.ToValue(past.AddMinutes(1));
+            var old=RemoteTerminal(slot,659); old.DeviceId="peer-old";
+            var newer=AlternateTerminal(old,"peer-new",663,x=>x.ChangedLocal=ReminderStore.ToValue(past.AddMinutes(2)));
+            var proof=new ReminderSnapshotV2.Coverage(new[]{newer});
+            Check(proof.Replaces(old,false)&&!proof.Replaces(old,true)&&!proof.Replaces(old,false,false)&&!proof.Retired(old),
+                "equivalent terminal proof must cover only settled history of same exact slot");
+            Check(new ReminderSnapshotV2.Coverage(new[]{newer,AlternateTerminal(old,"peer-tie",663)}).Replaces(old,false),
+                "equivalent equal-max candidates rejected");
+            foreach(var mismatch in new[]{
+                AlternateTerminal(old,"peer-new",659),
+                AlternateTerminal(old,"peer-new",658),
+                AlternateTerminal(old,"peer-new",663,x=>{x.BaseCounter="601";}),
+                AlternateTerminal(old,"peer-new",663,x=>{x.BaseDevice="other-base";}),
+                AlternateTerminal(old,"peer-new",663,x=>{x.BaseCounter=null;x.BaseDevice=null;}),
+                AlternateTerminal(old,"peer-new",663,x=>{x.State=state=="skipped"?"completed":"skipped";x.Effective=x.State=="skipped"?null:ReminderStore.ToValue(past.AddMinutes(5));}),
+                AlternateTerminal(old,"peer-new",663,x=>{x.State="moved";x.Effective=ReminderStore.ToValue(past.AddHours(1));}),
+                AlternateTerminal(old,"peer-new",663,x=>{x.State="snoozed";x.Effective=ReminderStore.ToValue(past.AddHours(1));}),
+                RemoteTerminal(TerminalAction("other-series",past,state,epoch),663),
+                RemoteTerminal(TerminalAction("history-equivalent",past,state,Guid.NewGuid().ToString("D")),663) })
+                Check(!new ReminderSnapshotV2.Coverage(new[]{mismatch}).Replaces(old,false),"terminal mismatch falsely covered");
+            if(state=="completed")
+                Check(!new ReminderSnapshotV2.Coverage(new[]{AlternateTerminal(old,"peer-new",663,x=>x.Effective=ReminderStore.ToValue(past.AddMinutes(6)))}).Replaces(old,false),
+                    "different completion deadline falsely covered");
+            var conflicting=AlternateTerminal(old,"peer-conflict",663,x=>{x.BaseCounter="601";});
+            Check(!new ReminderSnapshotV2.Coverage(new[]{newer,conflicting}).Replaces(old,false),"ambiguous max-counter terminal accepted");
+            conflicting.Counter++;
+            Check(!new ReminderSnapshotV2.Coverage(new[]{newer,conflicting}).Replaces(old,false),"older equivalent covered newer incompatible terminal");
+        }
+        foreach(string state in new[]{"moved","snoozed","skipped","completed"})
+        {
+            DateTime slot=state=="moved"||state=="snoozed"?past:DateTime.Today.AddHours(8);
+            var old=RemoteTerminal(TerminalAction("history-open",slot,state),659);
+            Check(!new ReminderSnapshotV2.Coverage(new[]{AlternateTerminal(old,"other",663)}).Replaces(old,false),
+                "active or current-day slot falsely covered");
+        }
+        var absent=RemoteTerminal(TerminalAction("history-legacy",past,"skipped"),659);
+        Check(new ReminderSnapshotV2.Coverage(new[]{AlternateTerminal(absent,"other",663)}).Replaces(absent,false),
+            "valid legacy absent base rejected");
+        var future=RemoteTerminal(TerminalAction("history-late",past,"completed"),659);
+        future=AlternateTerminal(future,"old",659,x=>x.Effective=ReminderStore.ToValue(DateTime.Today.AddHours(10)));
+        Check(!new ReminderSnapshotV2.Coverage(new[]{AlternateTerminal(future,"other",663)}).Replaces(future,false),
+            "terminal with effective deadline not in past falsely covered");
+        string oldLanguage=UiLanguage.Current;
+        foreach(string lang in new[]{UiLanguage.Russian,UiLanguage.English})
+        {
+            UiLanguage.BeginSession(lang,lang);
+            string message=MainWindow.SafeReminderSyncError(new ReminderCloudHistoryException());
+            string nested=MainWindow.SafeReminderSyncError(new IOException("outer",new ReminderCloudHistoryException()));
+            Check(message.Contains(ReminderCloudHistoryException.Code)&&nested==message&&
+                message!=MainWindow.SafeReminderSyncError(new IOException("synthetic network"))&&
+                !MainWindow.ShouldRetryReminderSync(new ReminderCloudHistoryException()),
+                "incomplete history still disguised/retried as network error");
+        }
+        UiLanguage.BeginSession(oldLanguage,oldLanguage);
+        Console.WriteLine("PASS exact terminal history coverage: legacy and epoch, past skipped/completed, same origin, strict max and tie safety; no receipt/queued proof; RU/EN typed diagnostic");
+    }
+
+    private static void TerminalCompactionCoverage()
+    {
+        DateTime latestDay=DateTime.Today.AddDays(-1).AddHours(8);
+        var rootSeries=new ReminderSyncSeries{Id="history-compact",Title="Synthetic terminal compaction",Repeat="daily",
+            Active=true,DueLocal=ReminderStore.ToValue(latestDay.AddDays(-30))};
+        var series=new ReminderSyncEnvelope{Collection="reminders",RecordId=rootSeries.Id,DeviceId="root-author",
+            Counter=1,SchemaVersion=1,Payload=rootSeries.Encode()};
+        var previous=RemoteTerminal(TerminalAction(rootSeries.Id,latestDay.AddDays(-1),"skipped"),600);
+        var older=RemoteTerminal(TerminalAction(rootSeries.Id,latestDay,"skipped"),659);older.DeviceId="old-author";
+        var winner=AlternateTerminal(older,"winner-author",663);
+        var sameTie=AlternateTerminal(older,"tie-author",663);
+        var otherOrigin=AlternateTerminal(older,"other-origin",661,x=>{x.BaseCounter="50";x.BaseDevice="origin-author";});
+        var otherState=AlternateTerminal(older,"other-state",662,x=>{x.State="completed";x.Effective=ReminderStore.ToValue(latestDay);});
+        // This is the shape of the old winner-only compaction: it cannot
+        // prove the divergent historical revision on a peer.
+        Check(!new ReminderSnapshotV2.Coverage(new[]{series,winner}).Replaces(otherOrigin,false)&&
+            !new ReminderSnapshotV2.Coverage(new[]{series,winner}).Replaces(otherState,false),
+            "old winner-only compaction unexpectedly proved divergent history");
+        var input=new[]{series,previous,older,winner,sameTie,otherOrigin,otherState};
+        var compact=ReminderSnapshotV2.Compact(input,DateTime.Today,new HashSet<string>());
+        Check(compact.Count==5&&compact.Any(x=>x.SameEnvelope(winner))&&compact.Any(x=>x.SameEnvelope(sameTie))&&
+            compact.Any(x=>x.SameEnvelope(otherOrigin))&&compact.Any(x=>x.SameEnvelope(otherState))&&
+            !compact.Any(x=>x.SameEnvelope(older))&&!compact.Any(x=>x.SameEnvelope(previous)),
+            "compaction must retain divergent per-author variants of only latest closed slot and omit covered old equivalents");
+        var proof=new ReminderSnapshotV2.Coverage(compact);
+        Check(input.All(x=>proof.Replaces(x,false))&&proof.Retired(previous)&&!proof.Retired(older),
+            "compacted history cannot explain all known durable revisions");
+        var ambiguous=AlternateTerminal(older,"ambiguous-max",663,x=>{x.BaseCounter="50";x.BaseDevice="origin-author";});
+        var tied=ReminderSnapshotV2.Compact(input.Concat(new[]{ambiguous}),DateTime.Today,new HashSet<string>());
+        Check(tied.Any(x=>x.SameEnvelope(older))&&tied.Any(x=>x.SameEnvelope(ambiguous))&&
+            tied.All(x=>x.Collection=="reminders"||x.RecordId==older.RecordId),
+            "ambiguous max tie did not preserve necessary equivalent variant or accumulated earlier closed slots");
+        var repeated=ReminderSnapshotV2.Compact(compact,DateTime.Today,new HashSet<string>());
+        Check(repeated.Count==compact.Count&&repeated.Zip(compact,(a,b)=>a.SameEnvelope(b)).All(x=>x),
+            "bounded terminal compaction changed on restart");
+        Console.WriteLine("PASS bounded terminal compaction: previous winner-only failure reproduced; divergent base/state and equal ties retained, covered equivalents and older closed slots dropped");
+    }
+
+    private static ReminderSyncEnvelope ReplaceSettledTerminal(TerminalQueueFixture f,bool mismatch)
+    {
+        var replacement=AlternateTerminal(f.Winner,"new-terminal-peer-fixture",f.Winner.Counter+100,
+            x=>{x.ChangedLocal=ReminderStore.ToValue(DateTime.Today.AddHours(1));
+                if(mismatch){x.State="completed";x.Effective=ReminderStore.ToValue(f.Anchor.AddDays(3).AddMinutes(5));}});
+        var data=f.Db.LoadSnapshots(f.Space);
+        var heads=root.Child.Files.ToList().Where(pair=>!ReminderSnapshotV2.Decode(f.Space,pair.Key,pair.Value).Control).ToList();
+        Check(heads.Count==2,"exact cached head fixture count");
+        foreach(var pair in heads)
+        {
+            var old=ReminderSnapshotV2.Decode(f.Space,pair.Key,pair.Value);
+            Check(old.Records.Any(e=>e.SameEnvelope(f.Winner)),"accepted previous terminal not in original head");
+            var records=old.Records.Where(e=>!e.SameEnvelope(f.Winner)).Concat(new[]{replacement}).ToList();
+            var next=ReminderSnapshotV2.Create(f.Space,old.Writer,old.Sequence+1,records);
+            next.Version=old.Version;next.Gate=old.Gate;
+            string raw=next.Encode(),name=next.Name(raw);
+            root.Child.Files.Remove(pair.Key);root.Child.Files.Add(name,raw);
+            data.Remove(pair.Key);data[name]=raw;
+            if(data["own"]==pair.Key)data["own"]=name;
+        }
+        f.Db.SaveSnapshots(data,null);
+        return replacement;
+    }
+
+    private static void TerminalHistorySynchronization()
+    {
+        foreach(bool active in new[]{false,true})
+        {
+            var f=TerminalFixture("covered-state-"+(active?"v3":"v2"),active);
+            f.Client.Synchronize(); Check(f.Db.PendingChangeCount()==0,"settled coverage fixture has queue");
+            var before=Read(f.Db);
+            var newer=ReplaceSettledTerminal(f,false);
+            var result=f.Client.Synchronize();
+            Check(result.PendingCount==0&&result.ConflictCount==0&&result.SkippedOccurrences==0&&
+                ReminderInitialSeriesSync.SameDocument(before,Read(f.Db)),"equivalent cloud terminal damaged state or blocked synchronization");
+            using(var sql=new ReminderSqlConnection(f.Path,2))
+            {
+                sql.Exec("BEGIN IMMEDIATE;");var journal=new ReminderSqlSyncJournal(sql);
+                Check(newer.SameEnvelope(journal.Current(newer.Collection,newer.RecordId)),"accepted equivalent terminal baseline did not advance");
+                sql.Exec("COMMIT;");
+            }
+            var restarted=new ReminderSyncClient(new SqliteReminderStore(f.Path),root).Synchronize();
+            Check(restarted.PendingCount==0&&restarted.ConflictCount==0&&restarted.SkippedOccurrences==0&&
+                ReminderInitialSeriesSync.SameDocument(before,Read(f.Db)),"repeat sync after terminal compaction not idempotent");
+        }
+        foreach(bool pending in new[]{false,true})
+        {
+            var f=TerminalFixture("coverage-denied-"+(pending?"queue":"different"),false);
+            f.Client.Synchronize();Check(f.Db.PendingChangeCount()==0,"negative fixture has queue before edit");
+            ReplaceSettledTerminal(f,!pending);
+            if(pending)
+            {
+                var edit=Read(f.Db);edit.Reminders.Single(x=>x.Id=="history-b").Title="Unpublished series edit";
+                f.Db.Save(edit);Check(f.Db.PendingChangeCount()>0,"negative fixture pending series edit missing");
+            }
+            var before=Read(f.Db);var queued=f.Db.ReadPendingChanges(Int32.MaxValue).ToList();
+            var inventory=new Dictionary<string,string>(root.Child.Files);
+            bool rejected=false;
+            try{f.Client.Synchronize();}
+            catch(ReminderCloudHistoryException){rejected=true;}
+            Check(rejected&&ReminderInitialSeriesSync.SameDocument(before,Read(f.Db))&&
+                queued.Count==f.Db.PendingChangeCount()&&queued.All(x=>f.Db.ReadPendingChanges(Int32.MaxValue).Any(y=>x.SameEnvelope(y)))&&
+                inventory.Count==root.Child.Files.Count&&inventory.All(x=>root.Child.Files.ContainsKey(x.Key)&&root.Child.Files[x.Key]==x.Value),
+                "incomplete/differing history accepted or mutated data, queue, cloud");
+            using(var sql=new ReminderSqlConnection(f.Path,2))
+            {
+                sql.Exec("BEGIN IMMEDIATE;");var journal=new ReminderSqlSyncJournal(sql);
+                Check(f.Winner.SameEnvelope(journal.Current(f.Winner.Collection,f.Winner.RecordId)),"rejected history modified known baseline");
+                sql.Exec("COMMIT;");
+            }
+        }
+        Console.WriteLine("PASS exact cached two-head terminal history sync v2/v3, journal advance/restart, incompatible and pending-series negatives preserve data and cloud");
+    }
+
     private static void HistoricalCloudClosures()
     {
         foreach(bool active in new[]{false,true})
@@ -1587,6 +1771,9 @@ internal static class SnapshotProbe
         Migration();
         HistoricalLocalWarning();
         HistoricalQueueReconciliation();
+        TerminalHistoryProof();
+        TerminalCompactionCoverage();
+        TerminalHistorySynchronization();
         HistoricalCloudClosures();
         ClosedRootReplan();
         RecurringToOnceCloud();

@@ -2459,6 +2459,10 @@ namespace AppShelf
             private readonly HashSet<string> deleted=new HashSet<string>(StringComparer.Ordinal);
             private readonly Dictionary<string,string> closed=new Dictionary<string,string>(StringComparer.Ordinal);
             private readonly HashSet<string> slots=new HashSet<string>(StringComparer.Ordinal);
+            // Max-counter revisions for a particular occurrence, regardless
+            // of writer. A tie with differing semantics is not proof.
+            private readonly Dictionary<string,List<ReminderSyncEnvelope>> latestSlots=
+                new Dictionary<string,List<ReminderSyncEnvelope>>(StringComparer.Ordinal);
 
             private static string Key(ReminderSyncEnvelope row)
             {
@@ -2484,6 +2488,11 @@ namespace AppShelf
                         continue;
                     }
                     slots.Add(row.RecordId);
+                    List<ReminderSyncEnvelope> latest;
+                    if(!latestSlots.TryGetValue(row.RecordId,out latest))
+                        latestSlots.Add(row.RecordId,latest=new List<ReminderSyncEnvelope>());
+                    if(latest.Count!=0&&row.Counter>latest[0].Counter) latest.Clear();
+                    if(latest.Count==0||row.Counter==latest[0].Counter) latest.Add(row);
                     var slot=ReminderSlotAction.Decode(row);
                     string prior;
                     if(Past(slot)&&(!closed.TryGetValue(slot.GenerationKey,out prior)||String.CompareOrdinal(slot.Original,prior)>0))
@@ -2499,7 +2508,32 @@ namespace AppShelf
                 return deleted.Contains(slot.Series) || (Past(slot) &&
                     closed.TryGetValue(slot.GenerationKey,out last)&&String.CompareOrdinal(last,slot.Original)>0);
             }
-            internal bool Replaces(ReminderSyncEnvelope row,bool receipt)
+            private bool EquivalentTerminalHistory(ReminderSyncEnvelope row,ReminderSlotAction slot)
+            {
+                List<ReminderSyncEnvelope> latest;
+                if(!Past(slot)||!latestSlots.TryGetValue(row.RecordId,out latest)||
+                    latest.Count==0||latest[0].Counter<=row.Counter) return false;
+                // Strictly later cross-author terminal history is sufficient to
+                // explain why compaction dropped this exact old journal entry.
+                // It is not a receipt or proof of a new edit. The author-local
+                // timestamp is metadata; the causal origin must match exactly.
+                foreach(var replacement in latest)
+                {
+                    if(replacement.DeviceId==row.DeviceId||replacement.SchemaVersion!=row.SchemaVersion) return false;
+                    var other=ReminderSlotAction.Decode(replacement);
+                    if(!Past(other)||!ReminderSlotAction.Same(slot,other)||
+                        slot.BaseCounter!=other.BaseCounter||slot.BaseDevice!=other.BaseDevice) return false;
+                }
+                return true;
+            }
+
+            internal bool EquivalentTerminalHistory(ReminderSyncEnvelope row)
+            {
+                return row.Collection=="reminder_occurrences"&&
+                    EquivalentTerminalHistory(row,ReminderSlotAction.Decode(row));
+            }
+
+            internal bool Replaces(ReminderSyncEnvelope row,bool receipt,bool allowEquivalentTerminalHistory=true)
             {
                 ReminderSyncEnvelope replacement;
                 if(byAuthor.TryGetValue(Key(row),out replacement) &&
@@ -2507,7 +2541,8 @@ namespace AppShelf
                 if(row.Collection=="reminders") return !receipt && deleted.Contains(row.RecordId);
                 var slot=ReminderSlotAction.Decode(row);
                 if(slot==null) return false;
-                return deleted.Contains(slot.Series) || (!receipt && Retired(row));
+                return deleted.Contains(slot.Series) || (!receipt &&
+                    (Retired(row)||(allowEquivalentTerminalHistory&&EquivalentTerminalHistory(row,slot))));
             }
         }
 
@@ -2548,7 +2583,7 @@ namespace AppShelf
                 if(ReminderSyncPayload.DecodeSeries(latest).Repeat!="once") recurring.Add(latest.RecordId);
                 result.AddRange(group.Values);
             }
-            var closed=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            var closed=new Dictionary<string,List<ReminderSyncEnvelope>>(StringComparer.Ordinal);
             foreach(var group in groups.Values)
             {
                 var latest=ReminderFieldMerge.Latest(group.Values);
@@ -2566,13 +2601,26 @@ namespace AppShelf
                     ReminderStore.TryParse(slot.Original,out original) && original.Date<today.Date &&
                     ReminderStore.TryParse(slot.Effective??slot.Original,out effective) && effective.Date<today.Date)
                 {
-                    ReminderSyncEnvelope prior;
+                    List<ReminderSyncEnvelope> prior;
                     if(!closed.TryGetValue(slot.GenerationKey,out prior) ||
-                        String.CompareOrdinal(ReminderSlotAction.Decode(prior).Original,slot.Original)<0) closed[slot.GenerationKey]=latest;
+                        String.CompareOrdinal(ReminderSlotAction.Decode(prior[0]).Original,slot.Original)<0)
+                    {
+                        // Keep the one newest closed slot for this generation,
+                        // but do not let compaction manufacture missing local
+                        // history for a different terminal intent or origin.
+                        // The winner is first; only keep other author revisions
+                        // that the exact history proof cannot cover.
+                        var proof=new Coverage(group.Values);
+                        var retained=new List<ReminderSyncEnvelope>{latest};
+                        foreach(var row in group.Values)
+                            if(!latest.SameEnvelope(row)&&!proof.EquivalentTerminalHistory(row))
+                                retained.Add(row);
+                        closed[slot.GenerationKey]=retained;
+                    }
                 }
                 else result.AddRange(group.Values);
             }
-            result.AddRange(closed.Values);
+            foreach(var retained in closed.Values) result.AddRange(retained);
             result.Sort(delegate(ReminderSyncEnvelope a,ReminderSyncEnvelope b) {
                 int order=a.Counter.CompareTo(b.Counter);
                 return order!=0?order:StringComparer.Ordinal.Compare(a.DeviceId,b.DeviceId);
@@ -3698,6 +3746,12 @@ namespace AppShelf
     internal sealed class ReminderMigrationReadException : IOException
     {
         internal ReminderMigrationReadException(IOException error) : base(error.Message,error) { }
+    }
+
+    internal sealed class ReminderCloudHistoryException : IOException
+    {
+        internal const string Code="SYNC_HISTORY_INCOMPLETE";
+        internal ReminderCloudHistoryException() : base("Cloud history is incomplete or does not match the local journal.") { }
     }
 
     internal sealed class ReminderImmutableSyncTransport
@@ -7130,10 +7184,17 @@ namespace AppShelf
             Dictionary<string,ReminderSyncEnvelope> inventory,IList<ReminderSyncEnvelope> queued=null)
         {
             var pendingNames=new HashSet<string>(StringComparer.Ordinal);
+            var pendingSubjects=new HashSet<string>(StringComparer.Ordinal);
             foreach(var pending in queued??journal.Pending(Int32.MaxValue))
             {
                 string name=pending.ObjectName();
                 pendingNames.Add(name);
+                pendingSubjects.Add(pending.RecordId);
+                if(pending.Collection=="reminder_occurrences")
+                {
+                    var pendingSlot=ReminderSlotAction.Decode(pending);
+                    if(pendingSlot!=null) pendingSubjects.Add(pendingSlot.Series);
+                }
                 ReminderSyncEnvelope found;
                 if(inventory.TryGetValue(name,out found)&&!pending.SameEnvelope(found))
                     throw new InvalidDataException("Conflicting immutable revision.");
@@ -7147,7 +7208,20 @@ namespace AppShelf
                 string name=expected.ObjectName();
                 ReminderSyncEnvelope found;
                 if(pendingNames.Contains(name)&&!inventory.TryGetValue(name,out found)) continue;
-                if(coverage!=null && !inventory.ContainsKey(name) && coverage.Replaces(expected,false))
+                bool missing=coverage!=null&&!inventory.ContainsKey(name);
+                bool covered=missing&&coverage.Replaces(expected,false,false);
+                // The new proof can only explain a previously accepted terminal
+                // journal revision. Do not use it for queued work or an open
+                // decision affecting this occurrence or its underlying series.
+                if(!covered&&missing&&expected.Collection=="reminder_occurrences"&&
+                    !pendingSubjects.Contains(expected.RecordId)&&coverage.Replaces(expected,false,true))
+                {
+                    var slot=ReminderSlotAction.Decode(expected);
+                    covered=slot!=null&&!pendingSubjects.Contains(slot.Series)&&
+                        journal.FindConflict(expected.RecordId)==null&&journal.FindSeriesConflict(expected.RecordId)==null&&
+                        journal.FindConflict(slot.Series)==null&&journal.FindSeriesConflict(slot.Series)==null;
+                }
+                if(covered)
                 {
                     // A newer revision of this very slot still needs its base
                     // for the merge below. Only retire an absent, covered slot.
@@ -7156,7 +7230,7 @@ namespace AppShelf
                     continue;
                 }
                 if(!inventory.TryGetValue(name,out found)||!expected.SameEnvelope(found))
-                    throw new IOException("Cloud history is incomplete or does not match the local journal.");
+                    throw new ReminderCloudHistoryException();
             }
         }
 

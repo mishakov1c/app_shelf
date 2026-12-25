@@ -9485,7 +9485,7 @@ namespace AppShelf
 
         internal static bool ShouldRetryReminderSync(Exception error)
         {
-            if (error is ReminderMigrationReadException) return false;
+            if (error is ReminderMigrationReadException || error is ReminderCloudHistoryException) return false;
             var http = error as ReminderWebDavException;
             return error is IOException && (http == null || (http.Status != 401 && http.Status != 403));
         }
@@ -9496,6 +9496,11 @@ namespace AppShelf
                 return UiLanguage.T("Не удалось прочитать прежние данные облака за три попытки. Повторите синхронизацию вручную.",
                     "Could not read the previous cloud data after three attempts. Retry sync manually.");
             if (error is YandexOAuthException) return YandexOAuthMessage(error);
+            for (Exception current = error; current != null; current = current.InnerException)
+                if (current is ReminderCloudHistoryException)
+                    return UiLanguage.T("Обмен остановлен: данные облака неполные или не соответствуют сохранённым изменениям. Повторите синхронизацию после проверки состояния обмена.",
+                        "Sync was stopped: cloud data is incomplete or does not match saved changes. Check sync status and try again.") +
+                        " (" + ReminderCloudHistoryException.Code + ")";
             for (Exception current = error; current != null; current = current.InnerException)
             {
                 var web = current as System.Net.WebException;

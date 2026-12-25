@@ -9,7 +9,7 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
 $root = Split-Path $PSScriptRoot -Parent
 $candidate = Join-Path $root 'AppShelf.exe'
 $candidateVersion = (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion
-if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1')) {
+if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2')) {
     Write-Output 'SKIP: no pinned reminder editor upgrade for this candidate.'
     return
 }
@@ -118,7 +118,7 @@ if ($candidateVersion -eq '2.42.0') {
         @{Version='2.42.0-beta.3'; Hash='4faa50244098f256ee590e2e49295fbd1b6377eb78fe10a9426cfa97869e267a'}
     )
 }
-if ($candidateVersion -eq '2.43.0-beta.1') {
+if ($candidateVersion -in @('2.43.0-beta.1','2.43.0-beta.2')) {
     $baselines = @(@{Version='2.42.0'; Hash='282ce8c48c3458a53dbd694c12e639077c2198f630aa59180f67bd1b17824609'})
 }
 if ($candidateVersion -eq '2.40.1-beta.1') {
@@ -157,7 +157,7 @@ try {
         Invoke-Probe $stableDir 'capture'
         Confirm-Startup $next
         Invoke-Probe $nextDir 'verify'
-        if ($candidateVersion -in @('2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1')) {
+        if ($candidateVersion -in @('2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2')) {
             Invoke-Probe $nextDir 'portable-export-v2'
             if ($baseline.Version -in @('2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0')) {
                 Invoke-Probe $stableDir 'portable-accept-v2'
@@ -166,7 +166,7 @@ try {
             }
         }
         Write-Output "PASS exact reminder editor upgrade $($baseline.Version) -> $candidateVersion"
-        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1')) {
+        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2')) {
             Write-Output "PASS exact Today upgrade published $($baseline.Version) -> candidate $candidateVersion; settings, shortcuts, reminder states, queue and cloud association unchanged"
         }
     }
