@@ -2406,9 +2406,11 @@ namespace AppShelf
                 // Leave room for the focus/hover action without moving the title
                 // or the trailing clock when the action becomes visible.
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+                // Carried deadlines need their actual calendar date as well as the clock.
+                // Today's rows keep exactly the previous width; allow only old dates to size to text.
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = slot.Overdue ? GridLength.Auto : new GridLength(32), MinWidth = 32 });
                 AutomationProperties.SetAutomationId(row, "reminder-widget-row");
-                string time = slot.Due.ToString("HH:mm", CultureInfo.InvariantCulture);
+                string time = slot.Due.ToString(slot.Overdue ? "dd.MM HH:mm" : "HH:mm", CultureInfo.InvariantCulture);
                 bool late = slot.IsLateAt(now);
                 string description = time + " · " + slot.Expected.Title;
                 string lateStatus = late ? UiLanguage.T("Просрочено", "Overdue") : "";
@@ -2508,7 +2510,6 @@ namespace AppShelf
                     return;
                 }
                 ReminderPlan plan = BuildReminderPlan(owner._reminderDocument, now.Date, null, now);
-                PlanDay day = plan.Days[0];
                 var all = plan.TodaySlots();
                 tally.Text = all.Count.ToString(CultureInfo.InvariantCulture);
                 tally.ToolTip = TaskCountLabel(all.Count);
@@ -2523,8 +2524,10 @@ namespace AppShelf
                         Child = Text(label, 12, FluentUi.Amber) };
                     overdue.Visibility = Visibility.Visible;
                 }
-                foreach (PlanSlot slot in day.Slots)
-                    if (!slot.Completed && !slot.Skipped) rows.Children.Add(TaskRow(slot, now));
+                // Use the exact same open-slot projection for counts and display.
+                // It already excludes closed/disabled/Inbox and includes carried one-offs
+                // and explicitly moved/deferred occurrences from earlier days.
+                foreach (PlanSlot slot in all) rows.Children.Add(TaskRow(slot, now));
                 if (all.Count == 0)
                     Message(UiLanguage.T("На сегодня дел нет", "No unfinished tasks today"), MutedBrush);
             }

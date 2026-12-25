@@ -1895,7 +1895,8 @@ public static partial class IndependentAudit
             Assert(activeCommand.IsEnabled,"Today lost its skip command");
             modal=delegate(Window confirm) { Click(Button(confirm,UiLanguage.T("Пропустить","Skip"))); };
             activeCommand.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); Drain();
-            Assert(Controls<CheckBox>(card).Count==1&&Controls<CheckBox>(card).Any(x=>
+            Assert(Controls<CheckBox>(card).Count==2&&Controls<CheckBox>(card).Any(x=>
+                Convert.ToString(x.ToolTip).Contains(overdue.Title))&&Controls<CheckBox>(card).Any(x=>
                 Convert.ToString(x.ToolTip).Contains(earlierToday.Title))&&
                 Live(w).Reminders.Single(x=>x.Id==series.Id).DueLocal.StartsWith("2026-12-15",StringComparison.Ordinal),
                 "Today action must refresh the real Today widget and keep the next day's recurrence");
@@ -1971,8 +1972,9 @@ public static partial class IndependentAudit
             ReminderStore.Save(doc);
             Call(w, "UpdateReminderList"); Drain();
             var checks = Controls<CheckBox>(card);
-            Assert(checks.Count == 17 && ((string)checks[0].ToolTip).Contains(daily.Title) &&
-                ((string)checks[1].ToolTip).Contains("10:01") && ((string)checks[16].ToolTip).Contains("10:16") &&
+            Assert(checks.Count == 23 && ((string)checks[0].ToolTip).Contains("Audit overdue-6") &&
+                ((string)checks[5].ToolTip).Contains("Audit overdue-1") && ((string)checks[6].ToolTip).Contains(daily.Title) &&
+                ((string)checks[7].ToolTip).Contains("10:01") && ((string)checks[22].ToolTip).Contains("10:16") &&
                 WidgetControl<TextBlock>(card, "remaining").Text == "23" &&
                 ((string)WidgetControl<Button>(card, "overdue").ToolTip).EndsWith("6") &&
                 Get(w, "_remindersWindow") == null, "Closed-window refresh, filtering, sorting or totals incorrect");
@@ -1998,7 +2000,7 @@ public static partial class IndependentAudit
             var viewport = WidgetControl<ScrollViewer>(card, "list");
             Assert(viewport.ScrollableHeight > 0 && viewport.ViewportHeight > 30, "List cannot scroll");
             viewport.ScrollToBottom(); Drain();
-            Assert(viewport.VerticalOffset > 0 && Controls<CheckBox>(card).Count == 17, "Last task unreachable");
+            Assert(viewport.VerticalOffset > 0 && Controls<CheckBox>(card).Count == 23, "Last task unreachable");
             viewport.ScrollToTop(); Drain();
             Brush original = card.Background;
             ws.ApplyWorkspaceOpacity(100);
@@ -2015,13 +2017,13 @@ public static partial class IndependentAudit
             using (var locked = new FileStream(ReminderStore.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 int errors = Errors;
-                Mark(Controls<CheckBox>(card)[0]);
-                Assert(Errors == errors + 1 && Controls<CheckBox>(card).Count == 17 &&
-                    Controls<CheckBox>(card)[0].IsChecked != true, "Failed widget save left a phantom check");
+                Mark(Controls<CheckBox>(card).Single(x=>((string)x.ToolTip).Contains(daily.Title)));
+                Assert(Errors == errors + 1 && Controls<CheckBox>(card).Count == 23 &&
+                    Controls<CheckBox>(card).Single(x=>((string)x.ToolTip).Contains(daily.Title)).IsChecked != true, "Failed widget save left a phantom check");
             }
-            Mark(Controls<CheckBox>(card)[0]);
+            Mark(Controls<CheckBox>(card).Single(x=>((string)x.ToolTip).Contains(daily.Title)));
             Assert(daily.Active && daily.DueLocal == ReminderStore.ToValue(day.AddDays(1).AddHours(9)) &&
-                Controls<CheckBox>(card).Count == 16 && WidgetControl<TextBlock>(card, "remaining").Text == "22",
+                Controls<CheckBox>(card).Count == 22 && WidgetControl<TextBlock>(card, "remaining").Text == "22",
                 "Widget completed a whole series or failed to refresh");
             Click(WidgetControl<Button>(card, "open"));
             var list = (Window)Get(w, "_remindersWindow");
@@ -2040,21 +2042,21 @@ public static partial class IndependentAudit
                 Click(Button(editor, UiLanguage.T("Сохранить", "Save")));
             };
             Click(WidgetControl<Button>(card, "add"));
-            Assert(Controls<CheckBox>(card).Count == 17 &&
-                ((string)Controls<CheckBox>(card)[0].ToolTip).Contains("Widget quick add") &&
+            Assert(Controls<CheckBox>(card).Count == 23 &&
+                ((string)Controls<CheckBox>(card)[6].ToolTip).Contains("Widget quick add") &&
                 WidgetControl<TextBlock>(card, "remaining").Text == "23",
                 "Quick add didn't use the main editor");
             w.Close(); w = Open(language, true, false); Drain();
             ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
             card = ReminderCard(ws);
             Assert(ws.CaptureLayout()[0].Widgets[0].Size == "quarter" &&
-                Controls<CheckBox>(card).Count == 17 && WidgetControl<TextBlock>(card, "remaining").Text == "23",
+                Controls<CheckBox>(card).Count == 23 && WidgetControl<TextBlock>(card, "remaining").Text == "23",
                 "Restart lost placement, size or persisted tasks");
             Now = day.AddDays(1).AddHours(7);
             Call(w, "ProcessReminderTick"); Drain();
             Assert(WidgetControl<TextBlock>(card, "remaining").Text == "24" &&
                 ((string)WidgetControl<Button>(card, "overdue").ToolTip).EndsWith("23") &&
-                Controls<CheckBox>(card).Count == 1 && Get(w, "_reminderAlertWindow") == null,
+                Controls<CheckBox>(card).Count == 24 && Get(w, "_reminderAlertWindow") == null,
                 "Closed-window day rollover is stale or replayed an alert");
             var host = Controls<ContentControl>(ws.CanvasCards()[0].Value).Find(x => Object.ReferenceEquals(x.Content, card));
             MenuItemByName(host.ContextMenu, UiLanguage.T("Убрать виджет", "Remove widget")).RaiseEvent(
@@ -2064,6 +2066,162 @@ public static partial class IndependentAudit
         }
         finally { modal = null; if (w != null) w.Close(); Now = previous; }
     }
+
+    private static void AssertWidgetToday(MainWindow w, MainWindow.ReminderWidgetCard card, int expected, int late)
+    {
+        var plan=MainWindow.BuildReminderPlan(Live(w),Now.Date,null,Now).TodaySlots();
+        var rows=Controls<Grid>(card).Where(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row").ToList();
+        Assert(plan.Count==expected&&rows.Count==expected&&Controls<CheckBox>(card).Count==expected&&
+            WidgetControl<TextBlock>(card,"remaining").Text==expected.ToString(CultureInfo.InvariantCulture),
+            "Widget row count must equal Today, including carried unfinished tasks");
+        var overdue=WidgetControl<Button>(card,"overdue");
+        Assert(plan.Count(x=>x.Due<=Now)==late&&overdue.Visibility==(late==0?Visibility.Collapsed:Visibility.Visible)&&
+            (late==0||Convert.ToString(overdue.ToolTip).EndsWith(late.ToString(CultureInfo.InvariantCulture),StringComparison.Ordinal)),
+            "Overdue counter diverged from the displayed tasks");
+        for(int i=0;i<rows.Count;i++)
+        {
+            var slot=plan[i];var title=WidgetControl<TextBlock>(rows[i],"title");var time=WidgetControl<TextBlock>(rows[i],"time");
+            string visible=slot.Due.ToString(slot.Due.Date<Now.Date?"dd.MM HH:mm":"HH:mm",CultureInfo.InvariantCulture);
+            Assert(AutomationProperties.GetName(title)==slot.Expected.Title&&time.Text==visible&&
+                AutomationProperties.GetName(rows[i]).Contains(visible),
+                "Incorrect task order, identity or visible date/time in widget: "+slot.Expected.Id+" -> "+time.Text);
+        }
+    }
+
+    private static void CompactAuditDefects()
+    {
+        DateTime previous=Now,day=new DateTime(2026,12,14);
+        MainWindow w=null;Now=day.AddHours(8);
+        try
+        {
+            w=Open(UiLanguage.Russian,true);w.Width=930;w.Height=720;Drain();
+            var ws=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
+            Click(AddButton);
+            var choices=MenuItemByName(AddMenu,"Встроенный виджет");
+            MenuItemByName(choices,"Напоминания").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            AddMenu.IsOpen=false;Drain();
+            var card=ReminderCard(ws);
+            var doc=Live(w);
+            string evidence=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
+            Action<string> capture=delegate(string name) {
+                if(!String.IsNullOrEmpty(evidence)){Directory.CreateDirectory(evidence);Picture(card,card.Background,evidence,name);}
+            };
+            Action refresh=delegate { ReminderStore.Save(doc);Call(w,"UpdateReminderList");Drain(); };
+            AssertWidgetToday(w,card,0,0);
+            for(int i=0;i<5;i++)doc.Reminders.Add(Item("dc-current-"+i,true,"once",day.AddHours(10).AddMinutes(i)));
+            var todayLate=Item("dc-today-late",true,"once",day.AddHours(7));doc.Reminders.Add(todayLate);
+            var carried=Item("dc-carry-2",false,"once",day.AddDays(-2).AddHours(12));
+            carried.TaskSkipped=true;carried.TaskCompleted=false;carried.SkipReason="dayEnded";doc.Reminders.Add(carried);
+            refresh();AssertWidgetToday(w,card,7,2);capture("reminder-widget-dc1-ordinary");
+            // Exact row selection through the actual widget, not a guessed index.
+            var row=Controls<Grid>(card).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row"&&
+                AutomationProperties.GetName(WidgetControl<TextBlock>(x,"title"))=="Audit dc-carry-2");
+            var action=WidgetControl<Button>(row,"open-row");
+            WidgetMouse(row,UIElement.MouseEnterEvent);Click(action);Drain();
+            var list=(Window)Get(w,"_remindersWindow");
+            var target=Controls<Border>(list).Single(x=>AutomationProperties.GetAutomationId(x)=="plan-task-row"&&Object.Equals(x.Tag,"dc-carry-2"));
+            Assert(target.Focusable&&target.BorderThickness==new Thickness(1)&&Get(w,"_reminderView").ToString()=="Today",
+                "Carried widget row did not navigate to its exact Today occurrence");
+            list.Close();Drain();
+            Mark(Controls<CheckBox>(card).Single(x=>Convert.ToString(x.ToolTip).Contains("Audit dc-today-late")));
+            AssertWidgetToday(w,card,6,1);
+            Assert(Controls<TextBlock>(card).Any(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-title"&&
+                AutomationProperties.GetName(x)=="Audit dc-carry-2"),"Earlier overdue task disappeared when a different task was completed");
+            Mark(Controls<CheckBox>(card).Single(x=>Convert.ToString(x.ToolTip).Contains("Audit dc-carry-2")));
+            AssertWidgetToday(w,card,5,0);
+            Assert(!Controls<TextBlock>(card).Any(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-title"&&
+                AutomationProperties.GetName(x)=="Audit dc-carry-2")&&
+                Live(w).Reminders.Single(x=>x.Id=="dc-carry-2").TaskCompleted==true,"Completing carried task did not save only the exact row");
+            // A high-cardinality plan uses the same visible count and remains scrollable.
+            doc=Live(w);doc.Reminders.Clear();
+            for(int i=0;i<5;i++)doc.Reminders.Add(Item("dc-load-current-"+i,true,"once",day.AddHours(10).AddMinutes(i)));
+            for(int i=1;i<=14;i++)
+            {
+                var carried=Item("dc-load-past-"+i,false,"once",day.AddDays(-i).AddHours(12));
+                carried.TaskSkipped=true;carried.TaskCompleted=false;carried.SkipReason="dayEnded";doc.Reminders.Add(carried);
+            }
+            refresh();AssertWidgetToday(w,card,19,14);
+            var viewport=WidgetControl<ScrollViewer>(card,"list");
+            viewport.ScrollToBottom();Drain();
+            Assert(viewport.ScrollableHeight>0&&viewport.VerticalOffset>0,"Large carried list cannot scroll");
+            viewport.ScrollToTop();Drain();capture("reminder-widget-dc1-large");
+
+            // Only previous-day open tasks, including explicitly moved and snoozed detached occurrences.
+            doc=Live(w);doc.Reminders.Clear();
+            var past=Item("dc-past-only",false,"once",day.AddDays(-1).AddHours(9));
+            past.TaskSkipped=true;past.TaskCompleted=false;past.SkipReason="dayEnded";
+            doc.Reminders.Add(past);
+            foreach(bool moved in new[]{true,false})
+            {
+                string id=moved?"dc-moved":"dc-snoozed";
+                DateTime original=day.AddDays(-3).AddHours(10),due=day.AddDays(-2).AddHours(moved?11:12);
+                var root=Item(id,true,"daily",original);
+                ReminderItem advanced;
+                var child=MainWindow.DetachFutureSlot(root,original,"reschedule",due,out advanced);
+                Assert(child!=null&&advanced!=null,"Cannot seed explicitly detached past occurrence");
+                child.MovedByUser=moved;child.Snoozed=!moved;
+                advanced=ReminderStore.AfterOccurrence(advanced,day.AddHours(23).AddMinutes(59));
+                Assert(ReminderStore.IsValid(advanced)&&ReminderStore.IsValid(child),"Invalid detached carry fixture");
+                doc.Reminders.Add(advanced);doc.Reminders.Add(child);
+            }
+            var closed=Item("dc-closed",false,"once",day.AddDays(-1).AddHours(10));closed.TaskCompleted=true;
+            var disabled=Item("dc-disabled",false,"once",day.AddHours(14));disabled.ExplicitlyActive=false;
+            doc.Reminders.AddRange(new[]{closed,disabled});
+            refresh();AssertWidgetToday(w,card,3,3);capture("reminder-widget-dc1-past-only");
+            // The old-date projection must remain non-empty even when the only
+            // open item is an explicitly moved or an explicitly deferred occurrence.
+            var allPast=doc.Reminders.ToList();
+            foreach(string parentId in new[]{"dc-moved","dc-snoozed"})
+            {
+                doc.Reminders.Clear();doc.Reminders.AddRange(allPast.Where(x=>x.Id==parentId||x.ParentId==parentId));
+                refresh();AssertWidgetToday(w,card,1,1);
+            }
+            doc.Reminders.Clear();doc.Reminders.AddRange(allPast);refresh();AssertWidgetToday(w,card,3,3);
+            var once=Item("dc-scheduled",true,"once",day.AddHours(15));
+            var recurring=Item("dc-recurring",true,"daily",day.AddHours(16));
+            doc.Reminders.AddRange(new[]{once,recurring});refresh();AssertWidgetToday(w,card,5,3);
+            Call(w,"ShowRemindersWindow");Drain();list=(Window)Get(w,"_remindersWindow");
+            foreach(string view in new[]{"Сегодня","Неделя"})
+            {
+                Click(Button(list,view));Drain();
+                foreach(string title in new[]{past.Title,once.Title})
+                {
+                    var menu=OpenPlanMenu(list,title);
+                    var transfer=PlanMenuItem(menu,"to-inbox");
+                    var details=PlanMenuItem(menu,"details");var delete=PlanMenuItem(menu,"delete");
+                    var heading=menu.Items.OfType<MenuItem>().Single(x=>AutomationProperties.GetName(x)=="Напоминание");
+                    Assert(transfer!=null&&transfer.IsEnabled&&details!=null&&delete!=null&&
+                        menu.Items.IndexOf(details)<menu.Items.IndexOf(heading)&&menu.Items.IndexOf(heading)<menu.Items.IndexOf(transfer)&&
+                        menu.Items.IndexOf(transfer)<menu.Items.IndexOf(delete),
+                        "Move to Inbox must be in reminder group, after details and before deletion: "+view);
+                    if(view=="Сегодня"&&title==once.Title&&!String.IsNullOrEmpty(evidence))
+                        PictureReminderPopup(list,menu,evidence,"reminder-widget-dc2-menu");
+                    menu.IsOpen=false;Drain();
+                }
+                foreach(string title in new[]{recurring.Title,"Audit dc-moved","Audit dc-snoozed"})
+                {
+                    var menu=OpenPlanMenu(list,title);
+                    Assert(PlanMenuItem(menu,"to-inbox")==null,"Move to Inbox leaked into series or detached occurrence: "+title);
+                    menu.IsOpen=false;Drain();
+                }
+                Assert(!Controls<Border>(list).Any(x=>Object.Equals(x.Tag,closed.Id)||Object.Equals(x.Tag,disabled.Id)),
+                    "Disabled or completed task unexpectedly appeared in planner");
+            }
+            // Actual menu operation retains the prior single-confirmation and identity semantics.
+            var selected=OpenPlanMenu(list,once.Title);var command=PlanMenuItem(selected,"to-inbox");
+            selected.IsOpen=false;int confirmations=0;
+            modal=delegate(Window d){confirmations++;Click(Button(d,"В Inbox"));};
+            command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Drain();modal=null;
+            var movedTask=Live(w).Reminders.Single(x=>x.Id==once.Id);
+            Assert(confirmations==1&&ReminderStore.IsInbox(movedTask)&&movedTask.DueLocal==null,
+                "Move to Inbox changed identity or asked for more than one confirmation");
+            AssertWidgetToday(w,card,4,3);
+            list.Close();Drain();
+            doc=Live(w);doc.Reminders.Clear();refresh();AssertWidgetToday(w,card,0,0);
+        }
+        finally {modal=null;if(w!=null)w.Close();Drain();Now=previous;}
+    }
+
     private static Rect WidgetBounds(FrameworkElement item, FrameworkElement ancestor)
     {
         return item.TransformToAncestor(ancestor).TransformBounds(new Rect(item.RenderSize));
@@ -4409,6 +4567,7 @@ public static partial class IndependentAudit
         Case("Today: two moved occurrences plus stale series cursor do not create a third slot", OccurrenceTwoMovedSlots);
         Case("Week list/grid: date, compact scrolling, entire series vs two v1 actions (RU)", delegate { WeekPlanning(UiLanguage.Russian); });
         Case("Week list/grid: date, compact scrolling, entire series vs two v1 actions (EN)", delegate { WeekPlanning(UiLanguage.English); });
+        Case("REM-001 D-C1/D-C2: actual carried Today widget rows, exact open/complete, large/empty, detached and menu groups",CompactAuditDefects);
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (RU)", delegate { WidgetDay(UiLanguage.Russian); });
         Case("Reminders widget: actual Add, all sizes, scroll, completion, editor, overdue, reload (EN)", delegate { WidgetDay(UiLanguage.English); });
         Case("Reminders widget: one-line rows, narrow to wide, hover/keyboard and exact occurrence (RU)", delegate { CompactWidgetLayout(UiLanguage.Russian); });

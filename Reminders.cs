@@ -5683,6 +5683,7 @@ namespace AppShelf
                 menu.Items.Add(PlanMenuHeading(UiLanguage.T("Срабатывание", "Occurrence"), false));
             }
             bool writable = CanMovePlanSlot(slot, now);
+            bool toInbox = writable && !recurring && EligibleForInbox(slot.Expected);
             if (writable)
             {
                 AddPlanMenuItem(menu, "complete", UiLanguage.T("Выполнить дело", "Complete task"),
@@ -5699,25 +5700,27 @@ namespace AppShelf
                     : UiLanguage.T("Пропустить напоминание", "Skip reminder"),
                     delegate { ApplyPlanAction(slot, "skip"); });
                 AddSelectedDaySkipMenuItem(menu, slot);
-                if (!recurring && EligibleForInbox(slot.Expected))
-                    AddPlanMenuItem(menu, "to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
-                        delegate { if (!ReturnToInbox(slot.Expected)) ShowInboxMutationError(slot.Expected); });
             }
             else if (today)
                 menu.Items.Add(new MenuItem { Header = UiLanguage.T("Сохранение недоступно", "Saving unavailable"), IsEnabled = false });
             AddPlanMenuItem(menu, "details", UiLanguage.T("Сведения о напоминании", "Reminder details"),
                 delegate { ShowPlanDetails(slot); });
             ReminderItem edit = writable ? PlanEditTarget(slot) : null;
-            if (edit != null)
+            if (edit != null || toInbox)
             {
                 menu.Items.Add(new Separator());
                 if (today) menu.Items.Add(PlanMenuHeading(recurring ?
                     UiLanguage.T("Серия", "Series") : UiLanguage.T("Напоминание", "Reminder"), false));
-                AddPlanMenuItem(menu, recurring ? "edit-series" : "edit",
+                if (edit != null) AddPlanMenuItem(menu, recurring ? "edit-series" : "edit",
                     recurring ? UiLanguage.T("Редактировать серию", "Edit series") :
                     UiLanguage.T("Редактировать напоминание", "Edit reminder"),
                     delegate { RunPlanSeriesCommand(slot, x => EditFromPlan(slot)); });
-                if (today)
+                // Inbox changes the reminder itself, not its notification occurrence.
+                // Retain the original applicability, including the exact selected snapshot.
+                if (toInbox)
+                    AddPlanMenuItem(menu, "to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
+                        delegate { if (!ReturnToInbox(slot.Expected)) ShowInboxMutationError(slot.Expected); });
+                if (edit != null && today)
                 {
                     AddPlanMenuItem(menu, "disable", recurring ? UiLanguage.T("Выключить серию", "Disable series") :
                         UiLanguage.T("Выключить напоминание", "Disable reminder"),
