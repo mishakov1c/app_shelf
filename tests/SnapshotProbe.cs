@@ -1260,7 +1260,14 @@ internal static class SnapshotProbe
             using(var sql=new ReminderSqlConnection(Path.Combine(dir,"explicit-queued-slot-b-"+label+".sqlite"),2))
             {
                 sql.Exec("BEGIN IMMEDIATE;");var journal=new ReminderSqlSyncJournal(sql);
-                tombstone=journal.RecordLocal("reminder_occurrences",original.Id,null);sql.Exec("COMMIT;");
+                tombstone=journal.RecordLocal("reminder_occurrences",original.Id,null);
+                // The current writer marks deletions reviewed; emulate the exact legacy writer's unreviewed outbox row.
+                using(var mark=sql.Prepare("UPDATE sync_outbox SET reviewed_delete=0 WHERE collection=?1 AND record_id=?2 AND counter=?3 AND device_id=?4"))
+                {
+                    mark.Bind(1,tombstone.Collection);mark.Bind(2,tombstone.RecordId);mark.Bind(3,tombstone.Counter);mark.Bind(4,tombstone.DeviceId);mark.Run();
+                }
+                Check(journal.Pending(100).Count(r=>r.SameEnvelope(tombstone)&&r.UnreviewedDelete)==1,"fixture must carry exact unreviewed legacy child deletion");
+                sql.Exec("COMMIT;");
             }
             for(int i=0;i<2;i++)
             {
@@ -1272,7 +1279,9 @@ internal static class SnapshotProbe
             Check(cloud!=null&&cloud.Counter>=tombstone.Counter&&ReminderSlotAction.Decode(cloud).Effective==ReminderStore.ToValue(first.AddMinutes(41)),
                 "fixture cloud action not newer than queued occurrence deletion");
             Check(cb.Synchronize().ConflictCount>0,"fixture queued occurrence deletion dispute absent");
-            var shown=b.ReadSyncConflicts().Single(r=>r.RecordId==original.Id&&r.SeriesKind=="queued-occurrence");
+            var displayed=b.ReadSyncConflicts();
+            Console.WriteLine("QUEUED-CHILD {0} conflict display: {1}",label,String.Join(",",displayed.Select(r=>r.RecordId+":"+r.Kind+":"+r.SeriesKind)));
+            var shown=displayed.Single(r=>r.RecordId==original.Id&&r.SeriesKind=="queued-occurrence");
             Check(String.IsNullOrEmpty(shown.LocalChoiceUnavailable)&&String.IsNullOrEmpty(shown.RemoteChoiceUnavailable),"verified queued occurrence options unavailable");
             var result=cb.ResolveSeriesConflict(original.Id,keepLocal,shown.RemoteObject,shown);
             Check(result.Status=="resolved","explicit queued occurrence choice rejected: "+result.Status);
