@@ -2008,8 +2008,8 @@ namespace AppShelf
                 UiLanguage.T("В облаке: ","In the cloud: ")+remote+"\n"+
                 counts+Common(row)+"\n"+
                 (row.SeriesKind=="delete"
-                    ? UiLanguage.T("При принятии удаления срабатывания будут отменены. «Оставить здесь» сохранит дело только на этом ПК.",
-                        "Accepting deletion cancels its occurrences. Keep here leaves the reminder on this PC only.")
+                    ? UiLanguage.T("При принятии удаления срабатывания будут отменены. «Оставить мой вариант» восстановит дело на всех устройствах как новое напоминание.",
+                        "Accepting deletion cancels its occurrences. Keeping local restores it on all devices as a new reminder.")
                     : UiLanguage.T("При выборе облачного расписания незавершённые срабатывания вне него будут отменены. Местный вариант будет отправлен на другие устройства.",
                         "Accepting the cloud schedule cancels unfinished occurrences outside it. Keeping local sends that schedule to other devices."));
         }
@@ -2017,7 +2017,7 @@ namespace AppShelf
         internal static string KeepLabel(SqliteReminderStore.ReminderSyncConflictDisplay row)
         {
             if(row.Kind=="series"&&row.SeriesKind=="delete")
-                return UiLanguage.T("Оставить здесь","Keep here");
+                return UiLanguage.T("Восстановить мой вариант","Restore my version");
             return UiLanguage.T("Оставить мой вариант","Keep mine");
         }
 
@@ -2086,9 +2086,9 @@ namespace AppShelf
             var fields=new List<ChoiceField>();
             Action<string,string,string> add=delegate(string label,string local,string cloud)
             { if(!String.Equals(local,cloud,StringComparison.Ordinal)) fields.Add(new ChoiceField(label,local,cloud)); };
-            if(row.Kind!="series")
+            if(row.Kind!="series"||row.SeriesKind=="queued-occurrence")
             {
-                string localAction=Action(row.LocalState,row.LocalEffective);
+                string localAction=row.SeriesKind=="queued-occurrence"?UiLanguage.T("Удалено","Deleted"):Action(row.LocalState,row.LocalEffective);
                 string cloudAction=row.RemoteState==null&&!String.IsNullOrEmpty(row.RemoteObject)&&row.RemoteChoiceUnavailable==null
                     ?UiLanguage.T("Удалено","Deleted"):Action(row.RemoteState,row.RemoteEffective);
                 add(UiLanguage.T("Действие","Action"),localAction,cloudAction);
@@ -2133,12 +2133,14 @@ namespace AppShelf
         }
         internal static string Explanation(SqliteReminderStore.ReminderSyncConflictDisplay row)
         {
-            if(row.Kind!="series") return UiLanguage.T("Одно срабатывание изменено на двух устройствах. Выбранный вариант поступит на все устройства.","The same occurrence changed on two devices. The chosen version will sync to all devices.");
+            if(row.Kind!="series"||row.SeriesKind=="queued-occurrence") return row.OutdatedSlot
+                ? UiLanguage.T("Срабатывание больше не входит в расписание. Выбранный открытый вариант будет сохранён отдельным делом; старое срабатывание закроется. Завершённый вариант останется закрытым.","This occurrence no longer belongs to the schedule. Choosing an open version saves it as a separate reminder and closes the old slot. A closed version stays closed.")
+                : UiLanguage.T("Одно срабатывание изменено на двух устройствах. Выбранный вариант поступит на все устройства.","The same occurrence changed on two devices. The chosen version will sync to all devices.");
             if(row.SeriesKind=="queued-delete"||row.SeriesKind=="queued-occurrence")
-                return UiLanguage.T("Удаление приостановлено. При выборе подтверждённого облачного варианта местное удаление будет отменено; более ранние правки останутся в очереди.","Deletion is on hold. Choosing the verified cloud version cancels local deletion; earlier edits remain queued.");
-            if(row.SeriesKind=="delete") return UiLanguage.T("Напоминание удалено в облаке. Местный вариант останется только на этом устройстве; принятие облака отменит его срабатывания.","The reminder was deleted in the cloud. Keeping local retains it on this device only; accepting cloud cancels its occurrences.");
-            if((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal)) return UiLanguage.T("Одно и то же свойство изменено на двух устройствах. Остальные изменения сохранятся.","Both devices changed the same property. Other changes are retained.");
-            return UiLanguage.T("Расписание изменено на другом устройстве. Облачный вариант отменит незавершённые срабатывания вне нового расписания.","The schedule was changed on another device. The cloud version cancels unfinished occurrences outside the new schedule.");
+                return UiLanguage.T("Удаление приостановлено. Местный вариант подтвердит удаление; облачный сохранит выбранное напоминание, если его версия подтверждена.","Deletion is on hold. The local version confirms deletion; the cloud version retains the verified reminder.");
+            if(row.SeriesKind=="delete") return UiLanguage.T("Напоминание удалено в облаке. Местный вариант будет восстановлен как новое напоминание на всех устройствах; старые уведомления не повторятся. Облачный вариант подтвердит удаление.","The reminder was deleted in the cloud. The local version will be restored as a new reminder on all devices, without replaying old notifications. Choosing cloud confirms deletion.");
+            if((row.SeriesKind??"").StartsWith("fields-",StringComparison.Ordinal)) return UiLanguage.T("Одно и то же свойство изменено на двух устройствах. Остальные изменения сохранятся. При выборе расписания несовместимые открытые срабатывания будут отменены.","Both devices changed the same property. Other changes are retained. Choosing a schedule cancels incompatible open occurrences.");
+            return UiLanguage.T("Расписание изменено на другом устройстве. Выбранный вариант отменит открытые срабатывания вне выбранного расписания; остальные сохранятся.","The schedule was changed on another device. The chosen version cancels open occurrences outside the chosen schedule; others are retained.");
         }
         internal static string TechnicalDetails(SqliteReminderStore.ReminderSyncConflictDisplay row)
         {
@@ -9045,11 +9047,7 @@ namespace AppShelf
             Func<bool,IList<ReminderConflictText.ChoiceField>,RadioButton> buildChoice=delegate(bool mine,IList<ReminderConflictText.ChoiceField> fields)
             {
                 string unavailable=mine?selected.LocalChoiceUnavailable:selected.RemoteChoiceUnavailable;
-                // Preserve existing queued-delete applicability even for an
-                // older display record; storage still enforces every guard.
-                bool queued=selected.SeriesKind=="queued-delete"||selected.SeriesKind=="queued-occurrence";
-                if(unavailable==null&&queued&&(mine||selected.SeriesKind!="queued-delete"||selected.SeriesRemotePayload==null))
-                    unavailable=mine?"queued-delete":"cloud-unverified";
+
                 string label=mine?UiLanguage.T("На этом устройстве","On this device"):UiLanguage.T("В облаке","In the cloud");
                 var card=new Border{BorderThickness=new Thickness(1),BorderBrush=palette.Line,Background=palette.Surface,
                     CornerRadius=new CornerRadius(7),Padding=new Thickness(10,7,10,7),Margin=new Thickness(0,0,0,7)};
@@ -9089,7 +9087,7 @@ namespace AppShelf
                 local=cloud=null; choices.Children.Clear(); details.IsExpanded=false;
                 if(selected==null) { name.Text=help.Text=technical.Text=""; enable(); return; }
                 name.Text=ReminderConflictText.Title(selected.Title);
-                help.Text=(selected.Kind=="series"?"":ReminderConflictText.Slot(selected.Original)+"\n")+
+                help.Text=(selected.Kind=="series"&&selected.SeriesKind!="queued-occurrence"?"":ReminderConflictText.Slot(selected.Original)+"\n")+
                     ReminderConflictText.Explanation(selected);
                 if(selected.OpenOccurrences>0&&selected.Kind=="series") help.Text+="\n"+
                     UiLanguage.T("Открытых срабатываний: ","Open occurrences: ")+selected.OpenOccurrences;
@@ -9160,21 +9158,21 @@ namespace AppShelf
                         return applied;
                     });
                     var result = row.Kind=="series"
-                        ? client.ResolveSeriesConflict(row.RecordId, keepLocal, row.RemoteObject)
-                        : client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject);
+                        ? client.ResolveSeriesConflict(row.RecordId, keepLocal, row.RemoteObject,row)
+                        : client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject,row);
                     string text;
                     if (result.Status == "resolved")
                         text = (row.Kind=="series"&&row.SeriesKind=="delete"&&keepLocal
-                            ? UiLanguage.T("Напоминание оставлено только на этом устройстве. ",
-                                "The reminder is kept only on this device. ")
+                            ? UiLanguage.T("Выбранный вариант восстановлен как новое напоминание и отправлен. ",
+                                "The chosen version was restored as a new reminder and uploaded. ")
                             : keepLocal
                                 ? UiLanguage.T("Ваш вариант сохранён и отправлен. ", "Your variant is saved and uploaded. ")
                                 : UiLanguage.T("Принят облачный вариант. ", "The cloud variant is applied. ")) +
                             UiLanguage.T("Получено: ", "Received: ") + (result.Pass == null ? 0 : result.Pass.Applied) +
                             UiLanguage.T(", отправлено: ", ", uploaded: ") + (result.Pass == null ? 0 : result.Pass.Uploaded) + ".";
                     else if (result.Status == "unsupported")
-                        text = UiLanguage.T("Это изменение нельзя сохранить местным. Примите облачный вариант.",
-                            "This change cannot be kept locally. Accept the cloud variant.");
+                        text = UiLanguage.T("Проверьте актуальную версию после обмена и повторите выбор.",
+                            "Check the current version after synchronization and retry your choice.");
                     else
                         text = UiLanguage.T("Запись изменилась. Показан актуальный конфликт.",
                             "The record changed. The current conflict is shown.");

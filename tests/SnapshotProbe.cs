@@ -68,11 +68,11 @@ internal static class SnapshotProbe
     {
         long revision; return db.ReadSnapshot(out revision);
     }
-    private static SqliteReminderStore Join(string id,bool seed)
+    private static SqliteReminderStore Join(string id,bool seed,DateTime? anchor=null)
     {
         var doc=new ReminderDocument();
         if(seed) for(int i=0;i<4;i++) doc.Reminders.Add(new ReminderItem { Id="item-"+i,Title="Test "+i,Active=true,
-            Repeat="daily",DueLocal=ReminderStore.ToValue(new DateTime(2035,2,8,10,0,0)) });
+            Repeat="daily",DueLocal=ReminderStore.ToValue(anchor??new DateTime(2035,2,8,10,0,0)) });
         var path=Path.Combine(dir,id+".sqlite");
         SqliteReminderStore.Create(path,doc);
         var db=new SqliteReminderStore(path);
@@ -993,6 +993,301 @@ internal static class SnapshotProbe
         }
     }
 
+    private static void ActivateChoicePair(ReminderSyncClient left,ReminderSyncClient right,SqliteReminderStore a,SqliteReminderStore b,bool active)
+    {
+        left.Synchronize(); right.Synchronize();
+        if(!active) return;
+        left.PrepareInboxActivation();right.Synchronize();left.MarkInboxReady();right.MarkInboxReady();
+        left.ActivateInbox();right.Synchronize();left.Synchronize();
+        Check(a.CanEditInbox()&&b.CanEditInbox(),"explicit choice active gate");
+    }
+    private static ReminderItem DetachChoice(ReminderDocument doc,string id,DateTime slot,DateTime effective)
+    {
+        var series=doc.Reminders.Single(r=>r.Id==id); ReminderItem advanced;
+        var child=MainWindow.DetachFutureSlot(series,slot,"reschedule",effective,out advanced);
+        Check(child!=null&&advanced!=null,"explicit choice fixture cannot detach slot");
+        doc.Reminders[doc.Reminders.IndexOf(series)]=advanced;doc.Reminders.Add(child);return child;
+    }
+    private static ReminderSyncEnvelope ChoiceCloudLatest(string space,string collection,string id)
+    {
+        return ReminderFieldMerge.Latest(root.Child.Files.Select(p=>ReminderSnapshotV2.Decode(space,p.Key,p.Value)).Where(h=>!h.Control)
+            .SelectMany(h=>h.Records).Where(e=>e.Collection==collection&&e.RecordId==id));
+    }
+    private static void SettleChoicePair(ReminderSyncClient left,ReminderSyncClient right)
+    {
+        ReminderSyncPassResult l=null,r=null;
+        for(int i=0;i<4;i++){l=left.Synchronize();r=right.Synchronize();}
+        Check(l.PendingCount==0&&r.PendingCount==0&&l.ConflictCount==0&&r.ConflictCount==0&&l.SkippedOccurrences==0&&r.SkippedOccurrences==0,
+            "explicit choice did not converge: pending "+l.PendingCount+"/"+r.PendingCount+" conflict "+l.ConflictCount+"/"+r.ConflictCount+" skipped "+l.SkippedOccurrences+"/"+r.SkippedOccurrences);
+    }
+    private static string ChoiceHashId(string prefix,string canonical)
+    {
+        using(var h=System.Security.Cryptography.SHA256.Create())
+            return prefix+BitConverter.ToString(h.ComputeHash(System.Text.Encoding.UTF8.GetBytes(canonical))).Replace("-","").ToLowerInvariant();
+    }
+    private static void ExplicitSeriesChoices()
+    {
+        foreach(bool active in new[]{false,true}) foreach(bool keepLocal in new[]{false,true})
+        {
+            string label=(active?"active":"v2")+(keepLocal?"-keep":"-cloud");
+            root=new Cloud{Child=new Cloud()};
+            // Legacy scenario includes a today-original causal skip regardless of the host time.
+            // No timer or WPF alert is started in this isolated fixture; active v3 must begin with future reminders.
+            DateTime first=active?new DateTime(2035,2,8,10,0,0):DateTime.Today.AddHours(10),next=first.AddDays(2);
+            var a=Join("explicit-series-a-"+label,true,first);var b=Join("explicit-series-b-"+label,false);
+            var ca=new ReminderSyncClient(a,root);var cb=new ReminderSyncClient(b,root);
+            ActivateChoicePair(ca,cb,a,b,active);
+            string seriesId="item-0";
+            var doc=Read(a); var prior=DetachChoice(doc,seriesId,first,first.AddMinutes(30));
+            var incompatible=DetachChoice(doc,seriesId,first.AddDays(1),first.AddDays(1).AddMinutes(35));
+            var compatible=DetachChoice(doc,seriesId,next,next.AddMinutes(45));
+            a.Save(doc);SettleChoicePair(ca,cb);
+            // Local skip descends exactly from the checked cloud open revision; a separate open child keeps the schedule dispute explicit.
+            var snoozed=ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",prior.Id);
+            doc=Read(b);var skipped=doc.Reminders.Single(r=>r.Id==prior.Id);
+            skipped.Active=false;skipped.PendingAlert=false;skipped.TaskSkipped=true;skipped.TaskCompleted=false;skipped.SkipReason="manual";
+            skipped.Snoozed=false;skipped.MovedByUser=false;skipped.DueLocal=skipped.OriginalDueLocal;
+            doc.Reminders.Single(r=>r.Id=="item-1").Title="Independent queued choice edit";b.Save(doc);
+            var queued=b.ReadPendingChanges(Int32.MaxValue).Single(e=>e.Collection=="reminder_occurrences"&&e.RecordId==prior.Id);
+            var qa=ReminderSlotAction.Decode(queued);
+            Check(qa!=null&&qa.State=="skipped"&&qa.BaseCounter==snoozed.Counter.ToString(System.Globalization.CultureInfo.InvariantCulture)&&qa.BaseDevice==snoozed.DeviceId,"fixture pending skip not causal");
+            doc=Read(a);var old=doc.Reminders.Single(r=>r.Id==seriesId);
+            doc.Reminders[doc.Reminders.IndexOf(old)]=new ReminderItem{Id=old.Id,Title=old.Title,Repeat="weekly",Active=true,ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(next)};
+            doc.Reminders.RemoveAll(r=>r.Id==prior.Id||r.Id==incompatible.Id);a.Save(doc);
+            ca.Synchronize();var blocked=cb.Synchronize();
+            var shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==seriesId);
+            Check(blocked.ConflictCount>0&&String.IsNullOrEmpty(shown.LocalChoiceUnavailable)&&String.IsNullOrEmpty(shown.RemoteChoiceUnavailable),"known schedule versions not both selectable");
+            // Exact older displayed decision cannot overwrite a newer edit; incomplete inventory cannot acknowledge it either.
+            if(!keepLocal)
+            {
+                var local=Read(b);local.Reminders.Single(r=>r.Id==seriesId).Title="Synthetic revised local title";b.Save(local);cb.Synchronize();
+                var rejected=cb.ResolveSeriesConflict(seriesId,false,shown.RemoteObject,shown);
+                Check(rejected.Status=="stale"&&Read(b).Reminders.Single(r=>r.Id==seriesId).Repeat=="daily","stale screen overwrote new local schedule");
+                shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==seriesId);
+                var before=Read(b);var pending=b.ReadPendingChanges(Int32.MaxValue).ToList();
+                var victim=root.Child.Files.First(p=>!ReminderSnapshotV2.Decode(b.ReadSyncBinding(),p.Key,p.Value).Control).Key;
+                root.Child.DelayedListing=root.Child.Files.Keys.Where(k=>k!=victim).ToList();
+                bool refused=false;
+                try
+                {
+                    var rejectedInventory=cb.ResolveSeriesConflict(seriesId,false,shown.RemoteObject,shown);
+                    refused=rejectedInventory.Status!="resolved";
+                }
+                catch(IOException) { refused=true; }
+                catch(InvalidDataException) { refused=true; }
+                finally { root.Child.DelayedListing=null; }
+                Check(refused&&ReminderInitialSeriesSync.SameDocument(before,Read(b))&&pending.All(e=>b.ReadPendingChanges(Int32.MaxValue).Any(p=>p.SameEnvelope(e))),"incomplete decision lost domain or pending data");
+                cb.Synchronize();shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==seriesId);
+            }
+            var resolution=cb.ResolveSeriesConflict(seriesId,keepLocal,shown.RemoteObject,shown);
+            Check(resolution.Status=="resolved","explicit known series choice rejected: "+resolution.Status);
+            SettleChoicePair(ca,cb);
+            foreach(var database in new[]{a,b})
+            {
+                var final=Read(database);var rule=final.Reminders.Single(r=>r.Id==seriesId);
+                Check(rule.Repeat==(keepLocal?"daily":"weekly"),"selected rule not synchronized");
+                Check(final.Reminders.Single(r=>r.Id=="item-1").Title=="Independent queued choice edit","unrelated edit lost");
+                var retained=final.Reminders.Single(r=>r.Id==compatible.Id);
+                Check(!ReminderStore.IsTaskClosed(retained)&&retained.DueLocal==compatible.DueLocal,"compatible open action discarded");
+                DateTime cursor;
+                Check(ReminderStore.TryParse(rule.DueLocal,out cursor)&&(cursor>next||ReminderStore.IsExcludedSlot(rule,next)),"compatible detached occurrence can fire again through root cursor");
+                Check(!final.Reminders.Any(r=>r.Id==prior.Id&&(!ReminderStore.IsTaskClosed(r)||r.PendingAlert||r.Active)),"causal skipped slot reopened");
+                if(!keepLocal) Check(!final.Reminders.Any(r=>r.Id==incompatible.Id&&(!ReminderStore.IsTaskClosed(r)||r.PendingAlert||r.Active)),"incompatible old alarm resurrected");
+                else Check(final.Reminders.Any(r=>r.Id==incompatible.Id&&!ReminderStore.IsTaskClosed(r)&&r.DueLocal==incompatible.DueLocal),"local selected schedule lost old compatible alarm");
+            }
+            var terminal=ReminderSlotAction.Decode(ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",prior.Id));
+            Check(terminal!=null&&terminal.State=="skipped","chosen causal skipped action was not published");
+            if(!keepLocal)
+            {
+                terminal=ReminderSlotAction.Decode(ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",incompatible.Id));
+                Check(terminal!=null&&terminal.State=="skipped"&&terminal.HasOrigin,"incompatible action not explicitly closed by causal terminal");
+            }
+            SettleChoicePair(ca,cb);
+            Console.WriteLine("PASS explicit series choice {0}: selected version converges, incompatible old firings handled, compatible open and unrelated edit preserved, no stale overwrite",label);
+        }
+    }
+    private static void ExplicitOccurrenceChoices()
+    {
+        foreach(bool active in new[]{false,true}) foreach(bool keepLocal in new[]{false,true}) foreach(bool incompatible in new[]{false,true})
+        {
+            string label=(active?"active":"v2")+(keepLocal?"-keep":"-cloud")+(incompatible?"-excluded":"-valid");
+            root=new Cloud{Child=new Cloud()};var a=Join("explicit-slot-a-"+label,true);var b=Join("explicit-slot-b-"+label,false);
+            var ca=new ReminderSyncClient(a,root);var cb=new ReminderSyncClient(b,root);ActivateChoicePair(ca,cb,a,b,active);
+            DateTime first=new DateTime(2035,2,8,10,0,0),next=first.AddDays(3);
+            var ad=Read(a);var remote=DetachChoice(ad,"item-0",first,first.AddMinutes(45));a.Save(ad);
+            var bd=Read(b);var local=DetachChoice(bd,"item-0",first,first.AddMinutes(30));b.Save(bd);
+            ca.Synchronize();var pending=b.ReadPendingChanges(Int32.MaxValue).Single(e=>e.RecordId==local.Id);
+            var remoteEnvelope=ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",remote.Id);
+            Check(cb.Synchronize().ConflictCount>0,"fixture occurrence dispute absent");
+            if(incompatible)
+            {
+                // The user has meanwhile deliberately chosen a future rule that no longer includes this contested original slot.
+                // Do not run another exchange before displaying the persisted action conflict: that could create a different
+                // series conflict or retire the old row. The current local schedule revision is in the durable outbox.
+                bd=Read(b);var prior=bd.Reminders.Single(r=>r.Id=="item-0");
+                bd.Reminders[bd.Reminders.IndexOf(prior)]=new ReminderItem{Id=prior.Id,Title=prior.Title,Repeat="weekly",Active=true,
+                    ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(next)};
+                b.Save(bd);
+            }
+            var shown=b.ReadSyncConflicts().Single(r=>r.Kind=="occurrence"&&r.RecordId==local.Id);
+            Check(String.IsNullOrEmpty(shown.LocalChoiceUnavailable)&&String.IsNullOrEmpty(shown.RemoteChoiceUnavailable),"verified occurrence variants unavailable");
+            if(!incompatible&&!keepLocal)
+            {
+                var changed=Read(a);changed.Reminders.Single(r=>r.Id==remote.Id).DueLocal=ReminderStore.ToValue(first.AddMinutes(55));
+                a.Save(changed);ca.Synchronize();
+                var stale=cb.ResolveConflict(local.Id,false,shown.RemoteObject,shown);
+                Check(stale.Status=="stale"&&Read(b).Reminders.Single(r=>r.Id==local.Id).DueLocal==local.DueLocal,"stale remote action silently overwritten");
+                cb.Synchronize();shown=b.ReadSyncConflicts().Single(r=>r.Kind=="occurrence"&&r.RecordId==local.Id);
+                remote.DueLocal=ReminderStore.ToValue(first.AddMinutes(55));
+                remoteEnvelope=ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",remote.Id);
+            }
+            string chosen=keepLocal?local.DueLocal:remote.DueLocal;
+            var result=cb.ResolveConflict(local.Id,keepLocal,shown.RemoteObject,shown);
+            Check(result.Status=="resolved","explicit known occurrence rejected: "+result.Status);
+            SettleChoicePair(ca,cb);
+            var winner=ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",local.Id);
+            Check(winner!=null&&winner.Counter>Math.Max(pending.Counter,remoteEnvelope.Counter)&&winner.DeviceId==pending.DeviceId,
+                "selected occurrence did not create authoritative newer revision");
+            if(!incompatible)
+            {
+                Check(ReminderSlotAction.Decode(winner).Effective==chosen,"actual winner differs from selected occurrence");
+                foreach(var database in new[]{a,b})
+                    Check(Read(database).Reminders.Count(r=>r.Id==local.Id&&!ReminderStore.IsTaskClosed(r)&&r.DueLocal==chosen)==1,
+                        "selected ordinary occurrence missing or duplicate");
+            }
+            else
+            {
+                string successor=ChoiceHashId("restore-slot-","reminder-conflict-restore-slot-v1\n"+local.Id);
+                var old=ReminderSlotAction.Decode(winner);
+                Check(old!=null&&old.State=="skipped"&&old.HasOrigin,"excluded old slot did not close causally");
+                foreach(var database in new[]{a,b})
+                {
+                    var final=Read(database);
+                    Check(final.Reminders.Single(r=>r.Id=="item-0").Repeat=="weekly","selected standalone action modified the new rule");
+                    Check(final.Reminders.Count(r=>r.Id==successor&&String.IsNullOrEmpty(r.ParentId)&&r.Repeat=="once"&&r.DueLocal==chosen&&!ReminderStore.IsTaskClosed(r))==1,
+                        "selected excluded occurrence not preserved as single deterministic independent task");
+                    Check(!final.Reminders.Any(r=>r.Id==local.Id&&(!ReminderStore.IsTaskClosed(r)||r.Active||r.PendingAlert)),"excluded original alarm reopened");
+                }
+                cb.ResolveConflict(local.Id,keepLocal,shown.RemoteObject,shown);SettleChoicePair(ca,cb);
+                Check(Read(a).Reminders.Count(r=>r.Id==successor)==1&&Read(b).Reminders.Count(r=>r.Id==successor)==1,"repeated decision duplicated standalone");
+            }
+            Console.WriteLine("PASS verified occurrence choice {0}: newer authoritative revision, selected effective time retained, no duplicate old delivery",label);
+        }
+    }
+    private static void ExplicitCloudDeletionChoices()
+    {
+        foreach(bool active in new[]{false,true}) foreach(bool keepLocal in new[]{false,true})
+        {
+            string label=(active?"active":"v2")+(keepLocal?"-keep":"-cloud");
+            root=new Cloud{Child=new Cloud()};var a=Join("explicit-delete-a-"+label,true);var b=Join("explicit-delete-b-"+label,false);
+            var ca=new ReminderSyncClient(a,root);var cb=new ReminderSyncClient(b,root);ActivateChoicePair(ca,cb,a,b,active);
+            DateTime first=new DateTime(2035,2,8,10,0,0);string id="item-0";
+            var doc=Read(b);var moved=DetachChoice(doc,id,first,first.AddMinutes(42));b.Save(doc);SettleChoicePair(ca,cb);
+            doc=Read(b);doc.Reminders.Single(r=>r.Id==id).Title="Synthetic chosen local restore";doc.Reminders.Single(r=>r.Id=="item-1").Title="Unrelated restore edit";b.Save(doc);
+            doc=Read(a);doc.Reminders.RemoveAll(r=>r.Id==id||r.ParentId==id);a.Save(doc);ca.Synchronize();
+            Check(cb.Synchronize().ConflictCount>0,"fixture cloud deletion dispute absent");
+            var shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==id);
+            Check(shown.SeriesKind=="delete"&&String.IsNullOrEmpty(shown.LocalChoiceUnavailable)&&String.IsNullOrEmpty(shown.RemoteChoiceUnavailable),"verified deletion options unavailable");
+            var resolved=cb.ResolveSeriesConflict(id,keepLocal,shown.RemoteObject,shown);
+            Check(resolved.Status=="resolved","explicit deletion choice rejected: "+resolved.Status);
+            SettleChoicePair(ca,cb);string successor=ChoiceHashId("restore-","reminder-conflict-restore-v1\n"+id);
+            var old=ChoiceCloudLatest(b.ReadSyncBinding(),"reminders",id);
+            Check(old!=null&&old.Payload==null,"old immutable deletion lost");
+            foreach(var database in new[]{a,b})
+            {
+                var final=Read(database);
+                Check(!final.Reminders.Any(r=>r.Id==id||r.ParentId==id),"deleted identity or old alarm resurrected");
+                Check(final.Reminders.Single(r=>r.Id=="item-1").Title=="Unrelated restore edit","unrelated edit lost during deletion choice");
+                if(keepLocal)
+                {
+                    var restored=final.Reminders.Single(r=>r.Id==successor);
+                    Check(!restored.SyncLocalOnly&&restored.Title=="Synthetic chosen local restore"&&restored.Repeat=="daily","local selection failed to synchronize as deterministic new root");
+                    var child=ReminderStore.OccurrenceId(restored,first);
+                    Check(final.Reminders.Count(r=>r.Id==child&&r.ParentId==successor&&r.DueLocal==moved.DueLocal&&!ReminderStore.IsTaskClosed(r))==1,
+                        "selected compatible child not preserved on restored root");
+                }
+                else Check(!final.Reminders.Any(r=>r.Id==successor||r.ParentId==successor),"accepting deletion restored a task");
+            }
+            cb.ResolveSeriesConflict(id,keepLocal,shown.RemoteObject,shown);SettleChoicePair(ca,cb);
+            Check(Read(a).Reminders.Count(r=>r.Id==successor)==(keepLocal?1:0)&&Read(b).Reminders.Count(r=>r.Id==successor)==(keepLocal?1:0),"retry duplicated deleted root restoration");
+            Console.WriteLine("PASS verified cloud deletion choice {0}: old tombstone retained, selected local restoration single and synced, old alarms not replayed",label);
+        }
+    }
+    private static void ExplicitQueuedDeletionChoices()
+    {
+        foreach(bool keepLocal in new[]{false,true})
+        {
+            string label=keepLocal?"keep":"cloud";root=new Cloud{Child=new Cloud()};
+            var a=Join("explicit-queued-delete-a-"+label,true);var b=Join("explicit-queued-delete-b-"+label,false);
+            var ca=new ReminderSyncClient(a,root);var cb=new ReminderSyncClient(b,root);ActivateChoicePair(ca,cb,a,b,false);
+            string id="item-0";var doc=Read(b);doc.Reminders.RemoveAll(r=>r.Id==id);b.Save(doc);
+            doc=Read(a);doc.Reminders.Single(r=>r.Id==id).Title="New verified cloud title";a.Save(doc);ca.Synchronize();
+            Check(cb.Synchronize().ConflictCount>0,"fixture queued deletion dispute absent");
+            var shown=b.ReadSyncConflicts().Single(r=>r.Kind=="series"&&r.RecordId==id);
+            Check(shown.SeriesKind=="queued-delete"&&String.IsNullOrEmpty(shown.LocalChoiceUnavailable)&&String.IsNullOrEmpty(shown.RemoteChoiceUnavailable),"verified queued deletion options unavailable");
+            var result=cb.ResolveSeriesConflict(id,keepLocal,shown.RemoteObject,shown);
+            Check(result.Status=="resolved","explicit queued deletion rejected: "+result.Status);SettleChoicePair(ca,cb);
+            foreach(var database in new[]{a,b})
+            {
+                var final=Read(database);
+                if(keepLocal) Check(!final.Reminders.Any(r=>r.Id==id),"confirmed local deletion did not propagate");
+                else Check(final.Reminders.Single(r=>r.Id==id).Title=="New verified cloud title","accept cloud did not undo unpublished delete on same identity");
+            }
+            Console.WriteLine("PASS verified queued deletion choice {0}: explicit decision converges without unrelated data loss",label);
+        }
+    }
+
+    private static void ExplicitQueuedOccurrenceChoices()
+    {
+        foreach(bool active in new[]{false,true}) foreach(bool keepLocal in new[]{false,true})
+        {
+            string label=(active?"active":"v2")+(keepLocal?"-keep":"-cloud");root=new Cloud{Child=new Cloud()};
+            var a=Join("explicit-queued-slot-a-"+label,true);var b=Join("explicit-queued-slot-b-"+label,false);
+            var ca=new ReminderSyncClient(a,root);var cb=new ReminderSyncClient(b,root);ActivateChoicePair(ca,cb,a,b,active);
+            DateTime first=new DateTime(2035,2,8,10,0,0);
+            var doc=Read(a);var original=DetachChoice(doc,"item-0",first,first.AddMinutes(35));a.Save(doc);SettleChoicePair(ca,cb);
+            // Reproduce a pre-existing queued occurrence tombstone, not a newly supported ordinary UI action.
+            // Its child was removed locally; the peer still has a valid open action and revises it twice.
+            doc=Read(b);doc.Reminders.RemoveAll(r=>r.Id==original.Id);b.Save(doc);
+            ReminderSyncEnvelope tombstone;
+            using(var sql=new ReminderSqlConnection(Path.Combine(dir,"explicit-queued-slot-b-"+label+".sqlite"),2))
+            {
+                sql.Exec("BEGIN IMMEDIATE;");var journal=new ReminderSqlSyncJournal(sql);
+                tombstone=journal.RecordLocal("reminder_occurrences",original.Id,null);sql.Exec("COMMIT;");
+            }
+            for(int i=0;i<2;i++)
+            {
+                doc=Read(a);doc.Reminders.Single(r=>r.Id==original.Id).DueLocal=ReminderStore.ToValue(first.AddMinutes(40+i));
+                a.Save(doc);
+            }
+            ca.Synchronize();
+            var cloud=ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",original.Id);
+            Check(cloud!=null&&cloud.Counter>=tombstone.Counter&&ReminderSlotAction.Decode(cloud).Effective==ReminderStore.ToValue(first.AddMinutes(41)),
+                "fixture cloud action not newer than queued occurrence deletion");
+            Check(cb.Synchronize().ConflictCount>0,"fixture queued occurrence deletion dispute absent");
+            var shown=b.ReadSyncConflicts().Single(r=>r.RecordId==original.Id&&r.SeriesKind=="queued-occurrence");
+            Check(String.IsNullOrEmpty(shown.LocalChoiceUnavailable)&&String.IsNullOrEmpty(shown.RemoteChoiceUnavailable),"verified queued occurrence options unavailable");
+            var result=cb.ResolveSeriesConflict(original.Id,keepLocal,shown.RemoteObject,shown);
+            Check(result.Status=="resolved","explicit queued occurrence choice rejected: "+result.Status);
+            SettleChoicePair(ca,cb);
+            var winner=ChoiceCloudLatest(a.ReadSyncBinding(),"reminder_occurrences",original.Id);
+            var chosen=ReminderSlotAction.Decode(winner);
+            Check(chosen!=null&&winner.Counter>Math.Max(tombstone.Counter,cloud.Counter)&&chosen.HasOrigin,
+                "queued occurrence decision did not publish a newer causal action");
+            foreach(var database in new[]{a,b})
+            {
+                var final=Read(database);
+                Check(final.Reminders.Single(r=>r.Id=="item-0").Repeat=="daily","queued occurrence decision changed the series");
+                if(keepLocal) Check(chosen.State=="skipped"&&!final.Reminders.Any(r=>r.Id==original.Id&&(!ReminderStore.IsTaskClosed(r)||r.PendingAlert||r.Active)),
+                    "confirmed local occurrence deletion rearmed an old firing");
+                else Check(chosen.State=="snoozed"&&chosen.Effective==ReminderStore.ToValue(first.AddMinutes(41))&&final.Reminders.Count(r=>r.Id==original.Id&&!ReminderStore.IsTaskClosed(r)&&r.DueLocal==chosen.Effective)==1,
+                    "selected verified cloud occurrence not preserved");
+            }
+            cb.ResolveSeriesConflict(original.Id,keepLocal,shown.RemoteObject,shown);SettleChoicePair(ca,cb);
+            Console.WriteLine("PASS verified queued occurrence deletion {0}: causal choice, original state preserved or closed, no duplicate",label);
+        }
+    }
+
     private static void Run()
     {
         dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
@@ -1157,5 +1452,10 @@ internal static class SnapshotProbe
         HistoricalCloudClosures();
         ClosedRootReplan();
         RecurringToOnceCloud();
+        ExplicitSeriesChoices();
+        ExplicitOccurrenceChoices();
+        ExplicitCloudDeletionChoices();
+        ExplicitQueuedDeletionChoices();
+        ExplicitQueuedOccurrenceChoices();
     }
 }

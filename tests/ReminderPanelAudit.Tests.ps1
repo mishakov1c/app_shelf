@@ -4280,13 +4280,13 @@ public static partial class IndependentAudit
                 Title=local.Title,SeriesLocalPayload=local.Encode(),SeriesRemotePayload=remote.Encode(),
                 LocalCounter=31,RemoteCounter=42,LocalDevice="fixture-device-local",Device="fixture-device-cloud",Detected=DateTime.UtcNow.Ticks};
             var blocked=new SqliteReminderStore.ReminderSyncConflictDisplay{Kind="series",SeriesKind="queued-occurrence",
-                RecordId="ui-blocked",SeriesId="ui-blocked",Title="Неподтверждённое изменение",LocalChoiceUnavailable="queued-delete",
+                RecordId="ui-blocked",SeriesId="ui-blocked",Title="Неподтверждённое изменение",LocalChoiceUnavailable="local-unavailable",
                 RemoteChoiceUnavailable="cloud-unverified",LocalDevice="fixture-device",Detected=DateTime.UtcNow.Ticks};
             var action=new SqliteReminderStore.ReminderSyncConflictDisplay{Kind="occurrence",RecordId="ui-occurrence",SeriesId="ui-series",
                 Title="Сходить в магазин",Original=ReminderStore.ToValue(DateTime.Today.AddHours(10)),
                 LocalState="snoozed",LocalEffective=ReminderStore.ToValue(DateTime.Today.AddHours(12)),
                 RemoteState="moved",RemoteEffective=ReminderStore.ToValue(DateTime.Today.AddHours(15)),
-                RemoteChoiceUnavailable="schedule-outdated",LocalDevice="fixture-device",Detected=DateTime.UtcNow.Ticks};
+                OutdatedSlot=true,LocalDevice="fixture-device",Detected=DateTime.UtcNow.Ticks};
             var deletionAction=new SqliteReminderStore.ReminderSyncConflictDisplay{Kind="occurrence",LocalState="snoozed",
                 RemoteObject="synthetic-tombstone",RemoteState=null};
             Assert(ReminderConflictText.ChoiceFields(deletionAction).Any(x=>x.Cloud=="Удалено"),"Cloud tombstone displayed as no action");
@@ -4331,9 +4331,10 @@ public static partial class IndependentAudit
                 picture(dialog,dark?"dark-unavailable":"light-unavailable");
                 list.SelectedIndex=2; Drain();
                 choices=Controls<RadioButton>(dialog);
-                Assert(choices[0].IsEnabled&&!choices[1].IsEnabled&&!Button(dialog,"Применить").IsEnabled,
-                    "Occurrence action applicability changed");
-                choices[0].IsChecked=true; Drain(); Assert(Button(dialog,"Применить").IsEnabled,"Occurrence choice cannot be selected");
+                Assert(choices[0].IsEnabled&&choices[1].IsEnabled&&!Button(dialog,"Применить").IsEnabled&&
+                    Controls<TextBlock>(dialog).Any(x=>x.Text.Contains("сохранён отдельным делом")),
+                    "Verified outdated occurrence options must remain available with consequence");
+                choices[1].IsChecked=true; Drain(); Assert(Button(dialog,"Применить").IsEnabled,"Cloud occurrence choice cannot be selected");
                 dialog.Width=320; dialog.SizeToContent=SizeToContent.Manual; dialog.Height=440;
                 ((FrameworkElement)dialog.Content).LayoutTransform=new ScaleTransform(1.25,1.25);
                 Drain();dialog.UpdateLayout();
