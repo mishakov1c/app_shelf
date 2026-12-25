@@ -1,0 +1,34 @@
+name: REM-002 beta.3 explicit conflict probe (test-only)
+on:
+  push:
+    branches: [test/rem002-beta3-explicit-probe]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Verify product parent
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD^) -ne 'e96bacd07f2fca297f48be48e30a65893aa6b392') { throw 'Wrong candidate' }
+      - name: Compile and run synthetic snapshot probe
+        shell: powershell
+        run: |
+          & tests\ReminderSnapshot.Tests.ps1
+      - name: Run actual WPF conflict display
+        shell: powershell
+        env:
+          APPSHELF_INBOX_CI_IMAGES: ${{ runner.temp }}/beta3-conflicts
+        run: |
+          & tests\ReminderPanelAudit.Tests.ps1
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with:
+          name: REM002-beta3-conflict-frames
+          path: ${{ runner.temp }}/beta3-conflicts/inbox-conflict-*.png
+          if-no-files-found: warn
