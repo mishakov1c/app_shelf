@@ -444,6 +444,203 @@ internal static class SnapshotProbe
             pendingPass.UploadBatch.Count==0,"unmapped queued action warning or queue lost");
         Console.WriteLine("PASS historical standalone closures stay local without partial status; incoming, current and pending warnings remain");
     }
+    private sealed class TerminalQueueFixture
+    {
+        internal SqliteReminderStore Db;
+        internal ReminderSyncClient Client;
+        internal string Path,Space;
+        internal DateTime Anchor;
+        internal ReminderSyncEnvelope[] Orphans;
+        internal ReminderSyncEnvelope Duplicate,Winner,Later,Unproved;
+    }
+    private static ReminderSlotAction TerminalAction(string series,DateTime slot,string state,string epoch=null)
+    {
+        return new ReminderSlotAction { Id=ReminderStore.OccurrenceId(new ReminderItem{Id=series,ScheduleEpoch=epoch},slot),
+            Series=series,Original=ReminderStore.ToValue(slot),State=state,ScheduleEpoch=epoch,
+            Effective=state=="skipped"?null:ReminderStore.ToValue(slot.AddMinutes(5)) };
+    }
+    private static ReminderSyncEnvelope RemoteTerminal(ReminderSlotAction action,long counter)
+    {
+        return new ReminderSyncEnvelope{Collection="reminder_occurrences",RecordId=action.Id,
+            DeviceId="historical-peer-fixture",Counter=counter,SchemaVersion=action.ScheduleEpoch==null?1:2,Payload=action.Encode()};
+    }
+    // Build a synthetic pre-existing journal and two immutable complete heads.
+    // The real sync entry point, validation, merge and SQLite transaction below
+    // are not mocked. No working profile or cloud account is accessed.
+    private static TerminalQueueFixture TerminalFixture(string label,bool active,string negative=null)
+    {
+        root=new Cloud{Child=new Cloud()};
+        var f=new TerminalQueueFixture{Path=Path.Combine(dir,"terminal-"+label+".sqlite"),
+            Anchor=DateTime.Today.AddDays(-6).AddHours(8)};
+        var doc=new ReminderDocument();
+        foreach(string id in new[]{"history-a","history-b","history-c"})
+            doc.Reminders.Add(new ReminderItem{Id=id,Title="Synthetic historical queue",Repeat="daily",Active=true,
+                ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(f.Anchor)});
+        SqliteReminderStore.Create(f.Path,doc);
+        f.Db=new SqliteReminderStore(f.Path); f.Client=new ReminderSyncClient(f.Db,root);
+        f.Client.ConfirmFirstSync(f.Client.PrepareFirstSync(f.Path+".backup")); f.Client.Synchronize();
+        var peer=Join("terminal-peer-"+label,false); var other=new ReminderSyncClient(peer,root);
+        f.Client.Synchronize(); other.Synchronize();
+        if(active)
+        {
+            f.Client.PrepareInboxActivation(); other.Synchronize();
+            f.Client.MarkInboxReady(); other.MarkInboxReady(); f.Client.ActivateInbox();
+            other.Synchronize(); f.Client.Synchronize();
+            Check(f.Db.CanEditInbox()&&peer.CanEditInbox(),"historical fixture active gate");
+        }
+        f.Space=f.Db.ReadSyncBinding();
+        using(var sql=new ReminderSqlConnection(f.Path,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;"); var journal=new ReminderSqlSyncJournal(sql);
+            var first=TerminalAction("history-a",f.Anchor.AddDays(-10),"skipped");
+            if(negative=="chain")
+                journal.RecordLocal("reminder_occurrences",first.Id,
+                    TerminalAction("history-a",f.Anchor.AddDays(-10),"moved").Encode());
+            f.Orphans=new[]{
+                journal.RecordLocal("reminder_occurrences",first.Id,first.Encode()),
+                journal.RecordLocal("reminder_occurrences",
+                    TerminalAction("history-a",f.Anchor.AddDays(-8),"skipped").Id,
+                    TerminalAction("history-a",f.Anchor.AddDays(-8),"skipped").Encode()),
+                journal.RecordLocal("reminder_occurrences",
+                    TerminalAction("history-b",f.Anchor.AddDays(-2),"skipped").Id,
+                    TerminalAction("history-b",f.Anchor.AddDays(-2),"skipped").Encode())
+            };
+            var duplicate=TerminalAction("history-b",negative=="today"?DateTime.Today.AddHours(8):f.Anchor.AddDays(3),"skipped");
+            f.Duplicate=journal.RecordLocal("reminder_occurrences",duplicate.Id,duplicate.Encode());
+            f.Winner=RemoteTerminal(duplicate,f.Duplicate.Counter+10);
+            f.Later=RemoteTerminal(TerminalAction("history-a",f.Anchor.AddDays(2),"completed"),f.Duplicate.Counter+11);
+            journal.ApplyRemote(f.Winner,delegate {});
+            journal.ApplyRemote(f.Later,delegate {});
+            if(negative=="mixed")
+            {
+                var unproved=TerminalAction("history-c",f.Anchor.AddDays(-14),"skipped");
+                f.Unproved=journal.RecordLocal("reminder_occurrences",unproved.Id,unproved.Encode());
+            }
+            if(negative=="nonterminal")
+            {
+                var moved=TerminalAction("history-a",f.Anchor.AddDays(-20),"moved");
+                journal.RecordLocal("reminder_occurrences",moved.Id,moved.Encode());
+            }
+            sql.Exec("COMMIT;");
+        }
+        var data=f.Db.LoadSnapshots(f.Space);
+        Check(data["phase"]=="active"&&!data.ContainsKey("target")&&!data.ContainsKey("retire"),
+            "historical fixture unsettled");
+        var heads=root.Child.Files.ToList().Where(pair=>
+            !ReminderSnapshotV2.Decode(f.Space,pair.Key,pair.Value).Control).ToList();
+        Check(heads.Count==2,"historical fixture needs two peer heads");
+        int index=0;
+        foreach(var pair in heads)
+        {
+            var old=ReminderSnapshotV2.Decode(f.Space,pair.Key,pair.Value);
+            var records=new List<ReminderSyncEnvelope>(old.Records);
+            records.Add(f.Winner);
+            if(negative!="missing-proof"||index==0) records.Add(f.Later);
+            if(negative=="divergent"&&index==1)
+                records.Add(RemoteTerminal(TerminalAction("history-b",f.Anchor.AddDays(3),"completed"),f.Winner.Counter-1));
+            // A divergent same-author revision would violate snapshot format;
+            // use an independent author to exercise semantic ambiguity.
+            if(negative=="divergent"&&index==1)
+                records[records.Count-1].DeviceId="independent-terminal-fixture";
+            var updated=ReminderSnapshotV2.Create(f.Space,old.Writer,old.Sequence+1,records);
+            updated.Version=old.Version; updated.Gate=old.Gate;
+            string raw=updated.Encode(),name=updated.Name(raw);
+            root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);
+            data.Remove(pair.Key); data[name]=raw;
+            if(data["own"]==pair.Key) data["own"]=name;
+            index++;
+        }
+        f.Db.SaveSnapshots(data,null);
+        return f;
+    }
+    private static bool StillPending(TerminalQueueFixture f,ReminderSyncEnvelope envelope)
+    {
+        return f.Db.ReadPendingChanges(Int32.MaxValue).Any(row=>row.SameEnvelope(envelope));
+    }
+    private static void HistoricalQueueReconciliation()
+    {
+        foreach(bool active in new[]{false,true})
+        {
+            var f=TerminalFixture(active?"v3":"v2",active);
+            var before=Read(f.Db);
+            Check(f.Db.PendingChangeCount()==4,"four exact synthetic blocked rows");
+            var result=f.Client.Synchronize();
+            Check(result.ConflictCount==0&&result.SkippedOccurrences==0&&result.PendingCount==0&&
+                result.Uploaded==0&&result.Applied==0,"historical queue reconciliation failed");
+            Check(ReminderInitialSeriesSync.SameDocument(before,Read(f.Db)),"historical retirement changed reminders");
+            using(var sql=new ReminderSqlConnection(f.Path,2))
+            {
+                sql.Exec("BEGIN IMMEDIATE;"); var journal=new ReminderSqlSyncJournal(sql);
+                foreach(var old in f.Orphans)
+                    Check(journal.Current("reminder_occurrences",old.RecordId)==null,"obsolete exact journal baseline retained");
+                Check(f.Winner.SameEnvelope(journal.Current("reminder_occurrences",f.Duplicate.RecordId)),
+                    "newer cloud terminal was overwritten");
+                sql.Exec("COMMIT;");
+            }
+            f.Db=new SqliteReminderStore(f.Path);
+            f.Client=new ReminderSyncClient(f.Db,root);
+            var retry=f.Client.Synchronize();
+            Check(retry.PendingCount==0&&retry.SkippedOccurrences==0&&retry.ConflictCount==0&&
+                ReminderInitialSeriesSync.SameDocument(before,Read(f.Db)),
+                "history validation failed after retirement");
+            Console.WriteLine("PASS {0}: three obsolete terminal slots and one already covered terminal; domain, exact remote baseline and repeat sync unchanged",active?"active v3":"v2");
+        }
+        var mixed=TerminalFixture("mixed",false,"mixed");
+        var changed=Read(mixed.Db);
+        changed.Reminders.Single(row=>row.Id=="history-c").Title="Synthetic later valid edit";
+        mixed.Db.Save(changed);
+        var expected=Read(mixed.Db);
+        var mixedPass=mixed.Client.Synchronize();
+        Check(mixedPass.PendingCount==1&&mixedPass.SkippedOccurrences==1&&mixedPass.ConflictCount==0&&mixedPass.Uploaded>0&&
+            mixed.Db.ReadPendingChanges(1).Single().SameEnvelope(mixed.Unproved),
+            "proved historical rows or later valid edit blocked behind one unproved row");
+        Check(root.Child.Files.Any(pair=>ReminderSnapshotV2.Decode(mixed.Space,pair.Key,pair.Value).Records.Any(row=>
+            row.Collection=="reminders"&&row.RecordId=="history-c"&&row.Payload!=null&&
+            ReminderSyncPayload.DecodeSeries(row).Title=="Synthetic later valid edit")),"later edit not in verified cloud head");
+        mixed.Db=new SqliteReminderStore(mixed.Path); mixed.Client=new ReminderSyncClient(mixed.Db,root);
+        mixedPass=mixed.Client.Synchronize();
+        Check(mixedPass.PendingCount==1&&mixedPass.SkippedOccurrences==1&&
+            mixed.Db.ReadPendingChanges(1).Single().SameEnvelope(mixed.Unproved)&&
+            ReminderInitialSeriesSync.SameDocument(expected,Read(mixed.Db)),
+            "mixed restart lost an unproved row or changed a live reminder");
+        Console.WriteLine("PASS mixed queue: four proved rows resolved, exact unproved row retained, later edit delivered, restart idempotent");
+        var partial=TerminalFixture("missing-proof",false,"missing-proof");
+        var p=partial.Client.Synchronize();
+        Check(StillPending(partial,partial.Orphans[0])&&StillPending(partial,partial.Orphans[1])&&
+            p.SkippedOccurrences>=2,"missing per-head proof silently retired old pending");
+        var divergent=TerminalFixture("divergent",false,"divergent");
+        divergent.Client.Synchronize();
+        Check(StillPending(divergent,divergent.Duplicate),"divergent same-slot action discarded pending");
+        var today=TerminalFixture("today",false,"today");
+        today.Client.Synchronize();
+        Check(StillPending(today,today.Duplicate),"current-day duplicate discarded pending");
+        var chain=TerminalFixture("chain",false,"chain");
+        chain.Client.Synchronize();
+        Check(StillPending(chain,chain.Orphans[0])&&chain.Db.ReadPendingChanges(Int32.MaxValue).Count(r=>
+            r.RecordId==chain.Orphans[0].RecordId)==2,"pending chain discarded");
+        var unsettled=TerminalFixture("pending-root",false);
+        var edited=Read(unsettled.Db); edited.Reminders.Single(row=>row.Id=="history-a").Title="Unpublished root edit";
+        unsettled.Db.Save(edited);
+        unsettled.Client.Synchronize();
+        Check(StillPending(unsettled,unsettled.Orphans[0])&&StillPending(unsettled,unsettled.Orphans[1]),
+            "unsettled root edit allowed old terminal retirement");
+        var moved=TerminalFixture("nonterminal",true,"nonterminal");
+        var open=moved.Db.ReadPendingChanges(Int32.MaxValue).Single(r=>ReminderSlotAction.Decode(r).State=="moved");
+        moved.Client.Synchronize();
+        Check(StillPending(moved,open),"active v3 old nonterminal queue discarded");
+        var missing=TerminalFixture("missing-head",false);
+        var removed=root.Child.Files.First().Key;
+        root.Child.DelayedListing=root.Child.Files.Keys.Where(k=>k!=removed).ToList();
+        Fails(delegate { missing.Client.Synchronize(); });
+        Check(missing.Db.PendingChangeCount()==4,"incomplete inventory retired queue");
+        // A schema-2 action for a stale epoch is outside this narrowly scoped
+        // legacy terminal reconciliation. Existing generation guards own it.
+        var views=new ReminderFieldMerge.Views();
+        var stale=TerminalAction("history-a",DateTime.Today.AddDays(-20),"skipped",Guid.NewGuid().ToString("D"));
+        views.PrepareTerminalQueue(new[]{RemoteTerminal(stale,15)});
+        Check(!views.InspectingTerminalQueue,"stale/explicit generation entered legacy retirement");
+        Console.WriteLine("PASS incomplete/shared-proof/contradictory/current-day/pending-chain/pending-root/nonterminal/stale-epoch negatives preserve existing safety");
+    }
     private static void Run()
     {
         dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());
@@ -604,5 +801,6 @@ internal static class SnapshotProbe
         Stress(ReminderSnapshotV2.Decode(a.ReadSyncBinding(),changed,body));
         Migration();
         HistoricalLocalWarning();
+        HistoricalQueueReconciliation();
     }
 }
