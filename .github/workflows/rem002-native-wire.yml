@@ -1,0 +1,51 @@
+name: REM-002 native cross-platform wire (test-only)
+on:
+  push:
+    branches: ['test/rem002-native-interop-beta2-6b650ed']
+permissions:
+  contents: read
+jobs:
+  native-wire:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact candidate source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD^) -ne '6b650ed8a63f953522769fcb5c815e03617acce6') {throw 'Wrong exact candidate parent'}
+          $changed=@(git diff --name-only 6b650ed8a63f953522769fcb5c815e03617acce6 HEAD)
+          foreach ($path in $changed) {
+            if ($path -ne '.github/workflows/build-windows.yml' -and $path -ne '.github/workflows/rem002-native-wire.yml' -and $path -ne 'tests/SnapshotProbe.cs' -and !$path.StartsWith('tests/rem002-native/')) {throw "Unexpected product change: $path"}
+          }
+      - name: Verify existing v2 snapshot stale-replica regression
+        shell: powershell
+        run: |
+          & tests\ReminderSnapshot.Tests.ps1
+      - name: Verify corrected shared golden and actual two-device Inbox exchange
+        shell: pwsh
+        run: |
+          & tests\rem002-golden\InboxGoldenProbe.ps1 -Repo $PWD.Path -Simulation
+      - name: Run Windows-native emit and optional peer consumption
+        shell: pwsh
+        run: |
+          $test=Join-Path $PWD.Path 'tests/rem002-native'
+          $peer=Join-Path $test 'peer'
+          if (!(Test-Path -LiteralPath $peer)) { throw 'Missing Android native peer artifacts' }; if (Test-Path -LiteralPath $peer) {
+            & (Join-Path $test 'NativeInboxExchangeProbe.ps1') -Repo $PWD.Path -Peer $peer
+          } else {
+            & (Join-Path $test 'NativeInboxExchangeProbe.ps1') -Repo $PWD.Path
+          }
+          [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+          Get-ChildItem (Join-Path $test 'native-output') -Recurse -Filter 'ph2-*.json' -File | ForEach-Object {
+            $raw=[IO.File]::ReadAllText($_.FullName,[Text.UTF8Encoding]::new($false,$true))
+            Write-Output ("WIRE-FILE|"+$_.Directory.Name+"|"+$_.Name+"|"+$raw)
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: REM002-Windows-native-wire
+          path: tests/rem002-native/native-output/**/ph2-*.json
+          if-no-files-found: error
