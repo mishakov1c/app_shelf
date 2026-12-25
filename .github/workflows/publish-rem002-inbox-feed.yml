@@ -1,0 +1,90 @@
+name: Verify both Inbox releases and refresh AppShelf update feed
+on:
+  push:
+    branches: [publish/rem002-inbox-feed-beta2]
+permissions:
+  contents: write
+jobs:
+  verified-feed-and-updater:
+    if: >-
+      ${{ github.ref_name == 'publish/rem002-inbox-feed-beta2' && github.event.head_commit.message == 'release-beta: AppShelf 2.42.0-beta.2 (refresh paired feed)' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require both public exact paired releases before any feed change
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $version='2.42.0-beta.2'
+          $target='d3b4539d2077e7c2621f773efef0747eb9fda018'
+          $hash='0a16aff4e828685f114b0c998c555d9b07b6d72cef0588b60d45981ec1e1d407'
+          $size=2670592
+          $peerTag='v1.4.0-beta.2'
+          $peerTarget='77faf48815dee4bca9dc15e9625b679df31f38d3'
+          $peerName='PocketHub-1.4.0-beta.2.apk'
+          $peerHash='bece4b8a0dfad1162d6ef3753b3788651f39422a744f69dd907077f84a096e40'
+          $peerSize=15689883
+          $parents=@(git cat-file -p HEAD | Where-Object { $_ -match '^parent ' })
+          $changed=@(git diff-tree --no-commit-id --name-only -r HEAD | Sort-Object)
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $env:GITHUB_SHA -or
+              $parents.Count -ne 1 -or $parents[0] -ne "parent $target" -or
+              $changed.Count -ne 2 -or $changed[0] -ne '.github/workflows/publish-rem002-inbox-feed.yml' -or
+              $changed[1] -ne 'tests/PublishedInboxUpdater.ps1') { throw 'Unexpected feed verifier changes.' }
+          function Confirm-Public([string]$repository,[string]$tag,[string]$expectedTarget,[string]$assetName,[string]$expectedHash,[long]$expectedSize,[long]$releaseId,[long]$assetId) {
+            $headers=@{'User-Agent'='Paired Inbox release verification'}
+            $ref=Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/git/ref/tags/$tag" -Headers $headers -TimeoutSec 30
+            $release=Invoke-RestMethod -Uri "https://api.github.com/repos/$repository/releases/tags/$tag" -Headers $headers -TimeoutSec 30
+            $asset=@($release.assets | Where-Object name -eq $assetName)
+            if ($ref.object.type -ne 'commit' -or $ref.object.sha -ne $expectedTarget -or $release.draft -or
+                !$release.prerelease -or $release.tag_name -ne $tag -or [long]$release.id -ne $releaseId -or $asset.Count -ne 1 -or [long]$asset[0].id -ne $assetId -or
+                $asset[0].state -ne 'uploaded' -or $asset[0].size -ne $expectedSize -or
+                $asset[0].digest -ne "sha256:$expectedHash" -or
+                $asset[0].browser_download_url -ne "https://github.com/$repository/releases/download/$tag/$assetName") {
+              throw "Paired public release differs: $repository $tag; do not update feed."
+            }
+            Write-Host "PASS $repository $tag exact public target and asset."
+          }
+          Confirm-Public 'mishakov1c/app_shelf' $version $target 'AppShelf.exe' $hash $size 496846545 938646385
+          Confirm-Public 'mishakov1c/PocketHub' $peerTag $peerTarget $peerName $peerHash $peerSize 496983647 938803715
+          $latest=gh release view --json tagName,isDraft,isPrerelease,assets | ConvertFrom-Json
+          $stableAsset=@($latest.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($LASTEXITCODE -ne 0 -or $latest.tagName -ne '2.40.0' -or $latest.isDraft -or $latest.isPrerelease -or
+              $stableAsset.Count -ne 1 -or $stableAsset[0].digest -ne 'sha256:61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c') {
+            throw 'Stable identity changed; do not update feed.'
+          }
+
+      - name: Refresh validated static AppShelf manifest via existing mechanism
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/publish_update_feed.py --expected-tag "2.42.0-beta.2"
+          if ($LASTEXITCODE -ne 0) { throw 'Public update manifest publication failed.' }
+
+      - name: Verify actual built-in updater from stable and preceding beta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP ('inbox-updater-verify-'+[Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $stable=Join-Path $root 'stable.exe'
+          $beta=Join-Path $root 'beta.exe'
+          $stableHash='61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c'
+          $previousBetaHash='0953b42152802fc1a441bec97c33709a30dd3f71eb78e43e3f7d0bf3d2d53e08'
+          $newBetaHash='0a16aff4e828685f114b0c998c555d9b07b6d72cef0588b60d45981ec1e1d407'
+          Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.40.0/AppShelf.exe' -TimeoutSec 45 -OutFile $stable
+          Invoke-WebRequest -Uri 'https://github.com/mishakov1c/app_shelf/releases/download/2.42.0-beta.1/AppShelf.exe' -TimeoutSec 45 -OutFile $beta
+          $exe="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $exe -NoProfile -STA -File tests\PublishedInboxUpdater.ps1 -Binary $stable -ExpectedInstalled '2.40.0' -ExpectedBinaryHash $stableHash -ExpectedBetaHash $newBetaHash -ExpectedBetaSize 2670592 -Profile (Join-Path $root 'stable-profile')
+          if ($LASTEXITCODE -ne 0) { throw 'Published stable updater verification failed.' }
+          & $exe -NoProfile -STA -File tests\PublishedInboxUpdater.ps1 -Binary $beta -ExpectedInstalled '2.42.0-beta.1' -ExpectedBinaryHash $previousBetaHash -ExpectedBetaHash $newBetaHash -ExpectedBetaSize 2670592 -Profile (Join-Path $root 'beta-profile')
+          if ($LASTEXITCODE -ne 0) { throw 'Published preceding beta updater verification failed.' }
