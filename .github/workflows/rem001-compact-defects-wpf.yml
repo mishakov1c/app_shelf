@@ -1,0 +1,40 @@
+name: REM-001 D-C1/D-C2 actual WPF regression (test-only)
+on:
+  push:
+    branches: [test/rem001-compact-defects-wpf-final]
+permissions:
+  contents: read
+jobs:
+  actual-wpf:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate parent and only test workflow changes
+        shell: pwsh
+        run: |
+          $candidate='8f869d68dcd2d4f177ee7ab72ccbbcd176e1f789'
+          if((git rev-parse HEAD^) -ne $candidate){throw 'Wrong exact candidate parent'}
+          $changed=@(git diff --name-only $candidate HEAD) | Sort-Object
+          $allowed=@('.github/workflows/build-windows.yml','.github/workflows/rem001-compact-defects-wpf.yml') | Sort-Object
+          if(Compare-Object $changed $allowed){throw 'Unexpected product or test changes'}
+      - name: Run actual WPF panels, widget, compact and Inbox menu regression
+        shell: pwsh
+        run: |
+          $env:APPSHELF_WIDGET_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'actual-compact-defects'
+          $env:APPSHELF_INBOX_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'actual-inbox-evidence'
+          $env:APPSHELF_TODAY_IMAGES=Join-Path $env:RUNNER_TEMP 'actual-today-evidence'
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -STA -File tests\ReminderPanelAudit.Tests.ps1
+          if($LASTEXITCODE -ne 0){throw 'Actual WPF regression failed'}
+          foreach($name in @('reminder-widget-dc1-ordinary','reminder-widget-dc1-large','reminder-widget-dc1-past-only','reminder-widget-dc2-menu')){
+            $png=Join-Path $env:APPSHELF_WIDGET_CI_IMAGES "$name.png"
+            if(!(Test-Path -LiteralPath $png) -or (Get-Item -LiteralPath $png).Length -lt 300){throw "Missing actual D-C evidence $name"}
+          }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: REM001-D-C1-D-C2-actual-WPF-${{ github.sha }}
+          path: ${{ runner.temp }}/actual-compact-defects/reminder-widget-dc*.png
+          if-no-files-found: error
