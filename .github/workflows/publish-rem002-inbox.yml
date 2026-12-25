@@ -1,0 +1,108 @@
+name: Publish approved AppShelf Inbox draft only
+on:
+  push:
+    branches: [publish/rem002-inbox-win-beta2]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish-approved-draft:
+    if: >-
+      ${{ github.ref_name == 'publish/rem002-inbox-win-beta2' && github.event.head_commit.message == 'release-beta: AppShelf 2.42.0-beta.2 (publish approved draft)' }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact private draft and publish the previously tested asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $version='2.42.0-beta.2'
+          $target='d3b4539d2077e7c2621f773efef0747eb9fda018'
+          $expectedHash='0a16aff4e828685f114b0c998c555d9b07b6d72cef0588b60d45981ec1e1d407'
+          $size=2670592
+          $parents=@(git cat-file -p HEAD | Where-Object { $_ -match '^parent ' })
+          $changed=@(git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($LASTEXITCODE -ne 0 -or (git rev-parse HEAD) -ne $env:GITHUB_SHA -or
+              $parents.Count -ne 1 -or $parents[0] -ne "parent $target" -or
+              $changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/publish-rem002-inbox.yml') {
+            throw 'Publication branch must be workflow-only and based on the verified private release target.'
+          }
+          $run=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/51728903760" | ConvertFrom-Json
+          $job=gh api "repos/$env:GITHUB_REPOSITORY/actions/jobs/159913036148" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $target -or $run.conclusion -ne 'success' -or
+              $job.conclusion -ne 'success' -or [string]$job.run_id -ne '51728903760' -or
+              $job.name -ne 'inbox-queue-draft') { throw 'Private draft verification CI not green or mismatched.' }
+          function Confirm-Stable {
+            $latest=gh release view --json tagName,isDraft,isPrerelease,assets | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $latest.tagName -ne '2.40.0' -or $latest.isDraft -or $latest.isPrerelease) {
+              throw 'Unexpected latest stable release.'
+            }
+            $asset=@($latest.assets | Where-Object name -eq 'AppShelf.exe')
+            if ($asset.Count -ne 1 -or $asset[0].digest -ne 'sha256:61339593ae203426527742112cb6c454318b7592f588935e372e4d4595a98a1c') {
+              throw 'Stable asset changed.'
+            }
+          }
+          function Confirm-Beta($meta,[bool]$mustBePrivate) {
+            $asset=@($meta.assets | Where-Object name -eq 'AppShelf.exe')
+            if ($meta.targetCommitish -ne $target -or !$meta.isPrerelease -or
+                ($mustBePrivate -and !$meta.isDraft) -or $meta.assets.Count -ne 1 -or
+                $asset.Count -ne 1 -or $asset[0].size -ne $size -or
+                $asset[0].digest -ne "sha256:$expectedHash") {
+              throw 'Release identity or exact verified asset differs; do not publish.'
+            }
+          }
+          Confirm-Stable
+          $exact=gh api "repos/$env:GITHUB_REPOSITORY/releases/496846545" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $exact.tag_name -ne $version -or $exact.target_commitish -ne $target -or
+              !$exact.prerelease -or $exact.assets.Count -ne 1 -or [string]$exact.assets[0].id -ne '938646385' -or
+              $exact.assets[0].digest -ne "sha256:$expectedHash" -or $exact.assets[0].size -ne $size) {
+            throw 'Unexpected draft ID or exact tested asset ID.'
+          }
+          $before=gh release view $version --json isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Expected existing private release absent.' }
+          Confirm-Beta $before $false
+          if ($before.isDraft) {
+            $tag=@(git ls-remote --refs origin "refs/tags/$version")
+            if ($LASTEXITCODE -ne 0 -or $tag.Count -ne 0) { throw 'Public tag already exists or cannot be verified.' }
+            gh release edit $version --draft=false --prerelease --latest=false
+            if ($LASTEXITCODE -ne 0) { throw 'Publication of approved draft failed.' }
+          } else {
+            Write-Host 'Exact beta already public: verify only; never replace its asset.'
+          }
+          $after=gh release view $version --json isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $after.isDraft) { throw 'Expected public paired beta not verified.' }
+          Confirm-Beta $after $false
+          $exactAfter=gh api "repos/$env:GITHUB_REPOSITORY/releases/496846545" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $exactAfter.draft -or !$exactAfter.prerelease -or
+              $exactAfter.target_commitish -ne $target -or $exactAfter.assets.Count -ne 1 -or
+              [string]$exactAfter.assets[0].id -ne '938646385' -or $exactAfter.assets[0].digest -ne "sha256:$expectedHash") {
+            throw 'Published release does not match exact verified draft and asset IDs.'
+          }
+          $ref=gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $ref.object.type -ne 'commit' -or $ref.object.sha -ne $target) {
+            throw 'Public tag differs from verified release target.'
+          }
+          Confirm-Stable
+          $file=Join-Path $env:RUNNER_TEMP 'approved-inbox-public.exe'
+          $url="https://github.com/mishakov1c/app_shelf/releases/download/$version/AppShelf.exe"
+          $downloaded=$false
+          for($i=1;$i -le 5 -and !$downloaded;$i++){
+            try { Invoke-WebRequest -Uri $url -TimeoutSec 45 -OutFile $file; $downloaded=$true }
+            catch { if($i -eq 5){throw}; Start-Sleep -Seconds 10 }
+          }
+          $x=Get-Item -LiteralPath $file -ErrorAction Stop
+          if ($x.Length -ne $size -or $x.VersionInfo.ProductVersion -ne $version -or
+              (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw 'Public anonymous download does not match exact tested EXE.'
+          }
+          Write-Host "PASS public tag $version target $target; EXE $size SHA256 $expectedHash; stable unchanged."
+          Write-Host 'Public update feed deliberately not changed. Wait for verified PocketHub public release.'
