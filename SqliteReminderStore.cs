@@ -5817,6 +5817,27 @@ namespace AppShelf
                 // remote revision without creating a duplicate edit.
                 if(local!=null&&incoming!=null&&ReminderSlotAction.Same(local,incoming))
                 {
+                    // The verified detached task still represents this slot,
+                    // including after the user chose a different schedule.
+                    // A freshly rebuilt recurring cursor must not fire it
+                    // a second time simply because the action was already
+                    // accepted by the local journal.
+                    DateTime cursor;
+                    if(row!=null&&row.ParentId==root.Id&&root.Repeat!="once"&&root.Active&&
+                        ReminderStore.TryParse(root.DueLocal,out cursor)&&original>=cursor)
+                    {
+                        if(original==cursor)
+                        {
+                            root.ApplyFrom(ReminderStore.AfterOccurrence(root,original));
+                            result.Applied++;
+                        }
+                        else if(!ReminderStore.IsExcludedSlot(root,original))
+                        {
+                            var excluded=new List<string>(root.ExcludedSlots??new string[0]);
+                            excluded.Add(incoming.Original);excluded.Sort(StringComparer.Ordinal);root.ExcludedSlots=excluded.ToArray();
+                            result.Applied++;
+                        }
+                    }
                     if(journal.ApplyRemote(remote,delegate { })) result.Applied++;
                     continue;
                 }
@@ -6925,7 +6946,7 @@ namespace AppShelf
                             else
                             {
                                 accepted=journal.RecordLocal("reminders",recordId,remote.Payload,true,true);
-                                journal.RememberBase(remote);
+                                if(journal.UsesSnapshots()) journal.RememberBase(remote);
                             }
                             var restored=ReminderSyncPayload.DecodeSeries(accepted).ToLocalCandidate();
                             restored.AwaitingRestoreCheck=true;
@@ -7018,7 +7039,7 @@ namespace AppShelf
                     journal.DeleteOutboxEntry("reminders",recordId);
                     journal.DeleteRecord("reminders",recordId);
                     var accepted=journal.RecordLocal("reminders",recordId,chosen,true,true);
-                    if(remote!=null&&remote.Payload!=null) journal.RememberBase(remote);
+                    if(journal.UsesSnapshots()&&remote!=null&&remote.Payload!=null) journal.RememberBase(remote);
                     var rule=ReminderSyncPayload.DecodeSeries(accepted).ToLocalCandidate();
                     // Keep compatible actions and all unrelated queue rows,
                     // close old incompatible ones only on this explicit decision.
