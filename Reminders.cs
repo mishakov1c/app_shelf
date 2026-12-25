@@ -5445,6 +5445,7 @@ namespace AppShelf
             if (_remindersWindow != null && _remindersWindow.IsVisible) return _remindersWindow;
             foreach (Window window in Application.Current.Windows)
                 if (window.IsVisible && window.IsActive) return window;
+            if (_desktopShelf != null && _desktopShelf.IsVisible) return _desktopShelf;
             return this;
         }
 
@@ -5456,7 +5457,7 @@ namespace AppShelf
                     "Cannot save. Check storage and sync conflicts.") : ChangedTaskMessage();
             if (_remindersList == null || _remindersWindow == null || !_remindersWindow.IsVisible)
             {
-                MessageBox.Show(reason, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(ReminderDialogOwner(), reason, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             var error = Text(reason, 13, LightToday ? PlanColors.Wrong : FluentUi.Amber);
