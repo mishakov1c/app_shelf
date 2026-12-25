@@ -5823,10 +5823,10 @@ namespace AppShelf
                     // a second time simply because the action was already
                     // accepted by the local journal.
                     DateTime cursor;
-                    if(row!=null&&row.ParentId==root.Id&&root.Repeat!="once"&&root.Active&&
+                    if(row!=null&&row.ParentId==root.Id&&root.Repeat!="once"&&
                         ReminderStore.TryParse(root.DueLocal,out cursor)&&original>=cursor)
                     {
-                        if(original==cursor)
+                        if(original==cursor&&root.Active)
                         {
                             root.ApplyFrom(ReminderStore.AfterOccurrence(root,original));
                             result.Applied++;
@@ -6903,7 +6903,8 @@ namespace AppShelf
                 { db.Exec("COMMIT;"); return "stale"; }
                 if(stored.Kind=="queued-delete"||stored.Kind=="queued-occurrence")
                 {
-                    if(remote==null||current==null||current.Payload!=null||stored.RemotePayload!=remote.Payload||
+                    if(remote==null) { db.Exec("COMMIT;"); return "unsupported"; }
+                    if(current==null||current.Payload!=null||stored.RemotePayload!=remote.Payload||
                         !new List<ReminderSyncEnvelope>(journal.Pending(Int32.MaxValue)).Exists(e=>current.SameEnvelope(e)))
                     { db.Exec("COMMIT;"); return "stale"; }
                     RequireCompleteHistory(journal,all);
