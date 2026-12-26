@@ -7896,7 +7896,8 @@ namespace AppShelf
             if(ReminderStore.IsInbox(left)) return true;
             if(left.Repeat!=right.Repeat) return false;
             string leftAnchor=left.SyncAnchorLocal??left.DueLocal;
-            if(leftAnchor!=right.DueLocal) return false;
+            // Both sides keep the wire lower bound separately from a normalized delivery cursor.
+            if(leftAnchor!=(right.SyncAnchorLocal??right.DueLocal)) return false;
             if(left.RepeatDay!=right.RepeatDay||left.RepeatMonth!=right.RepeatMonth||
                 left.RepeatWeekdays!=right.RepeatWeekdays) return false;
             if(ReminderStore.HourlyInterval(left)!=ReminderStore.HourlyInterval(right)) return false;

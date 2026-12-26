@@ -96,6 +96,7 @@ internal static class SnapshotProbe
                 HistoricalNativePair(mode,Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR"));
             else if(mode=="confirm-export"||mode=="confirm-verify"||mode=="confirm-local")
                 SingleHistoricalNativePair(mode,Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR"));
+            else if(mode=="weekday-anchor") WeekdayAnchorHistoricalAgreement();
             else Run();
             return 0;
         }
@@ -215,6 +216,74 @@ internal static class SnapshotProbe
             pc.ReadSyncConflicts(true).Count==9&&Read(pc).Reminders.Count==3,
             "native pair initial historical count: partial="+first.SkippedOccurrences+" conflicts="+first.ConflictCount);
         Console.WriteLine("PASS Windows synthetic two-head active-v3 export: nine actual ambiguous old slots, one terminal consensus, independent one-off; exact SQLite fixture retained");
+    }
+    // Android sends the original Sunday lower bound for a weekday recurrence.
+    // Windows preserves it, but its actual delivery cursor advances to Monday.
+    private static void WeekdayAnchorHistoricalAgreement()
+    {
+        dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()); Directory.CreateDirectory(dir);
+        AppProfile.Configure(dir); ConfigStore.UseDataDirectory(dir);
+        root=new Cloud{Child=new Cloud()};
+        string path=Path.Combine(dir,"weekdays.sqlite");
+        var sunday=DateTime.Today.AddDays(7-(int)DateTime.Today.DayOfWeek).AddHours(9);
+        var monday=sunday.AddDays(1);
+        var row=new ReminderItem{Id="weekday-anchor-series",Title="Synthetic weekdays",Repeat="weekdays",
+            Active=true,ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(monday),SyncAnchorLocal=ReminderStore.ToValue(sunday)};
+        var doc=new ReminderDocument(); doc.Reminders.Add(row);
+        SqliteReminderStore.Create(path,doc);
+        var pc=new SqliteReminderStore(path); var x=new ReminderSyncClient(pc,root);
+        x.ConfirmFirstSync(x.PrepareFirstSync(path+".backup")); x.Synchronize();
+        var peer=Join("weekday-anchor-peer",false); var y=new ReminderSyncClient(peer,root);
+        x.Synchronize(); y.Synchronize();
+        x.PrepareInboxActivation(); y.Synchronize(); x.MarkInboxReady(); y.MarkInboxReady(); x.ActivateInbox();
+        y.Synchronize(); x.Synchronize();
+        string space=pc.ReadSyncBinding(); var local=pc.LoadSnapshots(space); var remote=peer.LoadSnapshots(space);
+        var oldSlot=TerminalAction(row.Id,DateTime.Today.AddDays(-4).AddHours(9),"skipped");
+        var record=RemoteTerminal(oldSlot,535); record.DeviceId="legacy-weekday-skip-origin";
+        var heads=root.Child.Files.Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).ToList();
+        Check(heads.Count==2,"weekday regression needs both actual heads");
+        foreach(var pair in heads)
+        {
+            var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+            var updated=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,old.Records.Concat(new[]{record}).ToList());
+            updated.Version=old.Version; updated.Gate=old.Gate;
+            string raw=updated.Encode(),name=updated.Name(raw);
+            root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);
+            foreach(var state in new[]{local,remote})
+            {
+                state.Remove(pair.Key); state[name]=raw;
+                if(state["own"]==pair.Key) state["own"]=name;
+            }
+        }
+        pc.SaveSnapshots(local,null); peer.SaveSnapshots(remote,null);
+        using(var sql=new ReminderSqlConnection(path,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;");
+            var journal=new ReminderSqlSyncJournal(sql);
+            journal.ApplyRemote(record,delegate {});
+            var series=journal.Current("reminders",row.Id);
+            var candidate=ReminderSyncPayload.DecodeSeries(series).ToLocalCandidate();
+            Check(candidate.SyncAnchorLocal==ReminderStore.ToValue(sunday)&&candidate.DueLocal==ReminderStore.ToValue(monday),
+                "fixture must have Sunday portable anchor and Monday projected cursor");
+            Check(journal.Current(record.Collection,record.RecordId).SameEnvelope(record),"known exact old terminal required");
+            sql.Exec("COMMIT;");
+        }
+        var before=Read(pc).Reminders.Single();
+        Check(before.SyncAnchorLocal==ReminderStore.ToValue(sunday)&&before.DueLocal==ReminderStore.ToValue(monday),
+            "established Windows schedule must have separate anchor/cursor");
+        var pass=x.Synchronize();
+        Check(pass.SkippedOccurrences==0&&pass.ConflictCount==0&&pass.PendingCount==0,
+            "exact accepted weekday terminal still partial: "+pass.SkippedOccurrences+"/"+pass.ConflictCount+"/"+pass.PendingCount);
+        pc=new SqliteReminderStore(path); x=new ReminderSyncClient(pc,root); pass=x.Synchronize();
+        var after=Read(pc).Reminders.Single();
+        Check(pass.SkippedOccurrences==0&&pass.ConflictCount==0&&pass.PendingCount==0&&
+            after.SyncAnchorLocal==before.SyncAnchorLocal&&after.DueLocal==before.DueLocal&&after.Active==before.Active,
+            "weekday regression repeat/restart mutated series or reopened closure");
+        var equal=typeof(SqliteReminderStore).GetMethod("SameWireSchedule",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static);
+        Check((bool)equal.Invoke(null,new object[]{before,after}),"same portable anchors must compare equal");
+        var different=after.Copy(); different.SyncAnchorLocal=different.DueLocal;
+        Check(!(bool)equal.Invoke(null,new object[]{before,different}),"different portable anchors cannot compare equal merely because delivery cursors coincide");
+        Console.WriteLine("PASS exact accepted legacy weekday skip; portable Sunday versus Monday cursor, no partial, same schedule, no new occurrence");
     }
     // Exact singleton without a journal baseline: real snapshot/SQLite paths.
     private static void SingleHistoricalNativePair(string mode,string output)
@@ -2171,6 +2240,7 @@ internal static class SnapshotProbe
         ExplicitQueuedOccurrenceChoices();
         ExplicitConcurrentSuccessorChoices();
         AndroidManualPeer();
+        WeekdayAnchorHistoricalAgreement();
         SingleHistoricalNativePair("confirm-local",Path.Combine(dir,"single-confirmation-output"));
     }
 }
