@@ -1,4 +1,4 @@
-name: REM-002 series Inbox regression baseline
+name: REM-002 series Inbox native causal correction
 on:
   push:
     branches: [verify/rem002-series-inbox-baseline-20261226]
@@ -12,12 +12,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf
-          ref: '4443c6b488439abdd2e64ccb494043e1b7ce2ea7'
+          ref: '460e059899c54fabd9ec6c9e3cc0e22df0fb5af4'
           persist-credentials: false
-      - name: Run exact initial candidate two-peer SQLite regression
+      - name: Run exact candidate two-peer SQLite and causal conflict regression
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          if((git rev-parse HEAD) -ne '4443c6b488439abdd2e64ccb494043e1b7ce2ea7') { throw 'wrong exact source' }
+          if((git rev-parse HEAD) -ne '460e059899c54fabd9ec6c9e3cc0e22df0fb5af4') { throw 'wrong exact source' }
           & powershell.exe -NoProfile -STA -File tests/rem002-golden/InboxGoldenProbe.ps1 -Repo $pwd.Path -Simulation
           if($LASTEXITCODE -ne 0){throw 'candidate native regression failed'}
