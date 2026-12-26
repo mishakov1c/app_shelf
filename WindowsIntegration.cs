@@ -615,6 +615,7 @@ namespace AppShelf
         // not a state read or an attempt. Invalidate the track immediately on
         // its native event, even before its asynchronous metadata read completes.
         private int mediaPcTrackVersion;
+        private int mediaPcMetadataVersion = -1;
         private string mediaPcSession = "";
         private string mediaPcFingerprint = "";
         private long mediaPcRevision;
@@ -703,6 +704,7 @@ namespace AppShelf
             session = null;
             mediaPcSession = "";
             mediaPcFingerprint = "";
+            mediaPcMetadataVersion = -1;
             Release(ref sessionWatch);
             Cancel(ref trackRequest);
             Cancel(ref sessionLife);
@@ -756,13 +758,17 @@ namespace AppShelf
             if (Playback == null) return;
             trackRequest = new CancellationTokenSource();
             CancellationToken token = trackRequest.Token;
+            int readingTrackVersion=Volatile.Read(ref mediaPcTrackVersion);
+            mediaPcMetadataVersion=-1;
             Metadata = null;
             changed(); // Transport controls stay available even when metadata is slow.
             MusicTrack value;
             try { value = await session.TrackAsync(token).ConfigureAwait(false); }
             catch (Exception) { value = null; }
             Apply(delegate {
-                if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return;
+                if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion) ||
+                    readingTrackVersion!=Volatile.Read(ref mediaPcTrackVersion)) return;
+                mediaPcMetadataVersion=readingTrackVersion;
                 Metadata = value;
                 changed();
             });
@@ -785,14 +791,18 @@ namespace AppShelf
         {
             if (!Can(command) || external.IsCancellationRequested) return "unavailable";
             CancellationToken sessionToken = sessionLife.Token;
+            var target=session;
             Busy = true;
             Failed = false;
             changed();
+            if(sessionToken.IsCancellationRequested || !Object.ReferenceEquals(session,target) ||
+                attachedVersion!=Volatile.Read(ref currentVersion) || external.IsCancellationRequested)
+            { if (!sessionToken.IsCancellationRequested) {Busy=false;changed();} return "stale"; }
             bool accepted = false;
             try
             {
                 using (var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, external))
-                    accepted = await session.SendAsync(command, Playback, linked.Token);
+                    accepted = await target.SendAsync(command, Playback, linked.Token);
             }
             catch (Exception) { accepted = false; }
             if (sessionToken.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return "stale";
@@ -815,8 +825,9 @@ namespace AppShelf
             try { actual=session.Playback(); } catch { return new MediaPcState {Status="unavailable"}; }
             if (actual==null) return new MediaPcState { Status="noSession" };
             if (attachedVersion != Volatile.Read(ref currentVersion)) return new MediaPcState { Status="unavailable" };
-            string title=MediaPcWire.Label(Metadata==null ? "" : Metadata.Title,128);
-            string artist=MediaPcWire.Label(Metadata==null ? "" : Metadata.Artist,128);
+            bool metadataCurrent=mediaPcMetadataVersion==Volatile.Read(ref mediaPcTrackVersion);
+            string title=MediaPcWire.Label(!metadataCurrent||Metadata==null ? "" : Metadata.Title,128);
+            string artist=MediaPcWire.Label(!metadataCurrent||Metadata==null ? "" : Metadata.Artist,128);
             string fingerprint=mediaPcSession+"|"+Volatile.Read(ref mediaPcTrackVersion)+"|"+actual.Playing+"|"+actual.Previous+"|"+actual.Next+"|"+actual.PlayPause+"|"+actual.Toggle+"|"+title.Length+":"+title+"|"+artist;
             if (fingerprint!=mediaPcFingerprint)
             {

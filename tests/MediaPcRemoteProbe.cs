@@ -90,7 +90,7 @@ namespace AppShelf
         private static MediaPcCommandResult Result(Response r)
         {Check(r.Code==200,"HTTP result");return MediaPcWire.Decode<MediaPcCommandResult>(MediaPcWire.Utf8.GetBytes(r.Body));}
         private static void Pump(){Wait(Task.Delay(80).ContinueWith(t=>true));}
-        public static void Run(string path)
+        public static void Run(string path,string syntheticUri)
         {
             var dispatcher=Dispatcher.CurrentDispatcher;
             var prior=SynchronizationContext.Current;
@@ -168,6 +168,8 @@ namespace AppShelf
                 }
                 Check(!MediaPcWire.IsUuid("00000000-0000-0000-0000-000000000000"),"nil UUID denied");
                 Check(!MediaPcWire.IsPrivate(IPAddress.Parse("8.8.8.8"))&&!MediaPcWire.IsPrivate(IPAddress.Loopback),"external/loopback production denied");
+                using(var qr=MediaPcQr.Bitmap(syntheticUri))
+                    qr.Save(Path.Combine(Path.GetDirectoryName(path),"synthetic-qr.png"),System.Drawing.Imaging.ImageFormat.Png);
                 Console.WriteLine("PASS PW010: actual TLS loopback, pinned leaf, encrypted local identity, approval/revoke, leases, replay, stale source and capability checks; synthetic players only.");
             }
             finally { SynchronizationContext.SetSynchronizationContext(prior); }

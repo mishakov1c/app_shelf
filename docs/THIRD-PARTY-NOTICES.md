@@ -1,4 +1,4 @@
-# AppShelf — сторонние погодные данные, иконки и условия
+﻿# AppShelf — сторонние погодные данные, иконки и условия
 
 Этот документ описывает **данные внешних сервисов и встроенные сторонние векторные иконки** AppShelf. Дополнительных сторонних библиотек в AppShelf нет. Собственный код AppShelf лицензирован по GNU GPL-3.0-only. Данные API, пользовательские фотографии и значки сторонних сайтов сохраняют свои условия.
 
@@ -183,3 +183,32 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## PW-010 · QR pairing
+
+The local pairing QR encoder contains the six MIT-licensed C# source files from [QrCodeGenerator 1.4.0](https://github.com/manuelbl/QrCodeGenerator/tree/aa5947f38216ee9fb3beeb4fb5c43524630e0737), with C#5 syntax compatibility changes only, derived from Project Nayuki. The standalone EXE embeds the MIT notice. See [source provenance and hashes](../ThirdParty/MediaQr/PROVENANCE.md). No network QR generation service or runtime dependency.
+
+MIT License
+
+Copyright (c) 2018 Manuel Bleichenbacher
+Copyright (c) Project Nayuki
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+

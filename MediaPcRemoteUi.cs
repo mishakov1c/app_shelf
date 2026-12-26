@@ -5,10 +5,31 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Net.Codecrete.QrCodeGenerator;
 using System.Windows.Threading;
 
 namespace AppShelf
 {
+    internal static class MediaPcQr
+    {
+        internal static System.Drawing.Bitmap Bitmap(string text)
+        {
+            if (String.IsNullOrEmpty(text) || text.Length>512) throw new ArgumentException("Invalid pairing URI");
+            return QrCode.EncodeText(text,QrCode.Ecc.Medium).ToBitmap(6,4);
+        }
+        internal static BitmapSource Image(string uri)
+        {
+            using (var bitmap=Bitmap(uri))
+            using (var stream=new MemoryStream())
+            {
+                bitmap.Save(stream,System.Drawing.Imaging.ImageFormat.Png);
+                stream.Position=0;
+                var image=new BitmapImage();image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();
+                return image;
+            }
+        }
+    }
     public sealed partial class MainWindow
     {
         private MediaPcStore _mediaPcStore;
@@ -118,7 +139,9 @@ namespace AppShelf
             var uri=new TextBox { Tag="MediaPcPairUri",IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6),
                 Visibility=Visibility.Collapsed,MinHeight=52 };
             layout.Children.Add(uri);
-            var qrImage=new Image { Width=232,Height=232,Stretch=Stretch.Uniform,Visibility=Visibility.Collapsed,HorizontalAlignment=HorizontalAlignment.Left };
+            var qrImage=new Image { Width=300,Height=300,Stretch=Stretch.Uniform,Visibility=Visibility.Collapsed,HorizontalAlignment=HorizontalAlignment.Left,Tag="MediaPcPairQr" };
+            RenderOptions.SetBitmapScalingMode(qrImage,BitmapScalingMode.NearestNeighbor);
+            System.Windows.Automation.AutomationProperties.SetName(qrImage,UiLanguage.T("QR-код подключения телефона","Phone pairing QR code"));
             layout.Children.Add(qrImage);
             Button copy=ActionButton(UiLanguage.T("Копировать код подключения","Copy pairing code"),false); copy.Tag="MediaPcCopyPair"; copy.Visibility=Visibility.Collapsed; layout.Children.Add(copy);
             var pending=Text("",14,WhiteBrush); pending.Tag="MediaPcPending"; pending.TextWrapping=TextWrapping.Wrap; pending.Margin=new Thickness(0,10,0,4); layout.Children.Add(pending);
@@ -128,6 +151,17 @@ namespace AppShelf
             layout.Children.Add(Text(UiLanguage.T("Подключённые телефоны","Paired phones"),13,MutedBrush));
             var devices=new ListBox { Tag="MediaPcPhones",MinHeight=65,MaxHeight=125,DisplayMemberPath="Name",Margin=new Thickness(0,6,0,6) }; layout.Children.Add(devices);
             Button revoke=ActionButton(UiLanguage.T("Отозвать доступ","Revoke access"),false); revoke.Tag="MediaPcRevoke"; layout.Children.Add(revoke);
+            Button qrLicense=ActionButton(UiLanguage.T("Лицензия QR-кода","QR encoder license"),false);layout.Children.Add(qrLicense);
+            qrLicense.Click+=delegate
+            {
+                try
+                {
+                    using(var input=typeof(MainWindow).Assembly.GetManifestResourceStream("AppShelf.MediaQrLicense"))
+                    using(var reader=new StreamReader(input))
+                        MessageBox.Show(w,reader.ReadToEnd(),"MIT",MessageBoxButton.OK);
+                }
+                catch { /* Test-only assemblies need not carry embedded resources. */ }
+            };
             Button done=ActionButton(UiLanguage.T("Закрыть","Close"),false); done.Margin=new Thickness(0,12,0,0); layout.Children.Add(done);
             long pairUntil=0; string error="";
             Action clearCode=delegate { uri.Text=""; uri.Visibility=Visibility.Collapsed; copy.Visibility=Visibility.Collapsed; qrImage.Source=null; qrImage.Visibility=Visibility.Collapsed; pairUntil=0; };
@@ -180,8 +214,7 @@ namespace AppShelf
                         "&pc="+_mediaPcProtocol.PcId+"&pin="+_mediaPcStore.Pin+"&proof="+proof;
                     uri.Visibility=copy.Visibility=Visibility.Visible;
                     pairUntil=MediaPcWire.After(120);
-                    // The first transport stage provides the same typed/copied URI.
-                    // Visible QR is gated on the reviewed single-exe-compatible encoder.
+                    qrImage.Source=MediaPcQr.Image(uri.Text);qrImage.Visibility=Visibility.Visible;
                     error="";
                 }
                 catch { clearCode(); error=UiLanguage.T("Не удалось создать подключение.","Could not create pairing."); }
