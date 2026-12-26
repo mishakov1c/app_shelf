@@ -4042,11 +4042,18 @@ namespace AppShelf
         internal ReminderSyncConflictException(string code,string message) : base(message) { Code=code; }
     }
 
+    // Current pass only, no history/statistics and never uploaded.
+    internal sealed class ReminderUnmatchedDetail
+    {
+        internal string Id,Series,Title,Original,State,Effective,Reason;
+    }
+
     internal sealed class ReminderSyncApplyResult
     {
         // Only revisions validated against this exact inventory may leave the writer.
         internal IList<ReminderSyncEnvelope> UploadBatch;
         internal readonly HashSet<string> CheckedSlots=new HashSet<string>(StringComparer.Ordinal);
+        internal readonly List<ReminderUnmatchedDetail> Unmatched=new List<ReminderUnmatchedDetail>();
         internal int Applied, Added, Updated, Deleted, SkippedOccurrences;
         internal readonly List<ReminderSyncConflict> Conflicts = new List<ReminderSyncConflict>();
         internal bool Changed { get { return Applied > 0; } }
@@ -4624,6 +4631,28 @@ namespace AppShelf
             }
         }
 
+        internal void StoreUnmatched(IEnumerable<ReminderUnmatchedDetail> rows)
+        {
+            db.RequireTransaction();
+            db.Exec("CREATE TABLE IF NOT EXISTS sync_unmatched(id TEXT PRIMARY KEY,series TEXT,title TEXT,original TEXT,state TEXT,effective TEXT,reason TEXT NOT NULL); DELETE FROM sync_unmatched;");
+            foreach(var row in rows)
+                using(var write=db.Prepare("INSERT OR REPLACE INTO sync_unmatched(id,series,title,original,state,effective,reason) VALUES(?1,?2,?3,?4,?5,?6,?7)"))
+                {
+                    write.Bind(1,row.Id); write.Bind(2,row.Series); write.Bind(3,row.Title); write.Bind(4,row.Original);
+                    write.Bind(5,row.State); write.Bind(6,row.Effective); write.Bind(7,row.Reason); write.Run();
+                }
+        }
+        internal List<ReminderUnmatchedDetail> Unmatched()
+        {
+            var rows=new List<ReminderUnmatchedDetail>();
+            using(var t=db.Prepare("SELECT 1 FROM sqlite_master WHERE name='sync_unmatched' AND type='table'"))
+                if(!t.Next()) return rows;
+            using(var read=db.Prepare("SELECT id,series,title,original,state,effective,reason FROM sync_unmatched ORDER BY title,original,id"))
+                while(read.Next()) rows.Add(new ReminderUnmatchedDetail {Id=read.StringValue(0),Series=read.StringValue(1),
+                    Title=read.StringValue(2),Original=read.StringValue(3),State=read.StringValue(4),
+                    Effective=read.StringValue(5),Reason=read.StringValue(6)});
+            return rows;
+        }
         internal void DeleteConflict(string recordId)
         {
             using(var delete=db.Prepare("DELETE FROM sync_conflicts WHERE record_id=?1"))
@@ -5546,7 +5575,7 @@ namespace AppShelf
                 if(journal.Pending(1).Count!=0||HasUnsharedSlot(ReadDocument(db,out currentRevision),journal))
                 { db.Exec("ROLLBACK;"); return false; }
                 db.Exec("DROP TABLE IF EXISTS sync_v2_base; DROP TABLE IF EXISTS sync_v2; DROP TABLE IF EXISTS sync_inbox_held; DELETE FROM sync_connection; DELETE FROM sync_records; DELETE FROM sync_clock; "+
-                    "DROP TABLE IF EXISTS sync_slot_base; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts;");
+                    "DROP TABLE IF EXISTS sync_slot_base; DROP TABLE IF EXISTS sync_unmatched; DELETE FROM sync_conflicts; DELETE FROM sync_series_conflicts;");
                 clearCredentials();
                 db.Exec("COMMIT;");
                 return true;
@@ -5999,6 +6028,16 @@ namespace AppShelf
             return true;
         }
 
+        private static void AddUnmatched(ReminderSyncApplyResult result,ReminderDocument doc,string id,
+            ReminderSlotAction action,string reason)
+        {
+            var root=action==null?null:doc.Reminders.Find(r=>r.Id==action.Series&&String.IsNullOrEmpty(r.ParentId));
+            result.SkippedOccurrences++;
+            result.Unmatched.Add(new ReminderUnmatchedDetail {Id=id,Series=action==null?null:action.Series,
+                Title=root==null?null:root.Title,Original=action==null?null:action.Original,
+                State=action==null?null:action.State,Effective=action==null?null:action.Effective,Reason=reason});
+        }
+
         private static void MergeSlots(ReminderSqlConnection db,ReminderDocument doc,ReminderSqlSyncJournal journal,
             Dictionary<string,List<ReminderSyncEnvelope>> groups,ReminderSyncApplyResult result,
             IList<ReminderSyncEnvelope> pending,ReminderFieldMerge.Views views,HashSet<string> rescheduled)
@@ -6069,7 +6108,7 @@ namespace AppShelf
                 rows.TryGetValue(id,out row);
                 if(local==null&&queued.Contains(id)&&row!=null&&row.SkipReason=="dayEnded") local=prior;
                 if(remote!=null&&remote.Payload!=null&&incoming==null)
-                { result.SkippedOccurrences++; continue; }
+                { AddUnmatched(result,doc,id,local??prior,"unreadable"); continue; }
                 var identity=incoming??local??prior;
                 if(identity==null||blocked.Contains(identity.Series)||blocked.Contains(id)) continue;
                 var series=journal.Current("reminders",identity.Series);
@@ -6141,7 +6180,10 @@ namespace AppShelf
                     if(shownLocal!=null&&remote!=null&&
                         (incoming==null||!ReminderSlotAction.Same(shownLocal,incoming)))
                     { result.SkippedOccurrences++; AddSlotConflict(journal,result,id,"Occurrence is outside the current schedule.",shownLocal,remote,baseline); continue; }
-                    result.SkippedOccurrences++; continue;
+                    string reason=series==null||series.Payload==null||!roots.ContainsKey(identity.Series)?"missing-schedule":
+                        pendingIds.Contains(id)||pendingIds.Contains(identity.Series)?"pending":
+                        row!=null&&row.AwaitingRestoreCheck?"restore-review":"unproved-history";
+                    AddUnmatched(result,doc,id,identity,reason); continue;
                 }
                 if(local!=null) result.CheckedSlots.Add(id);
                 // The same action on both sides is not a conflict; adopt the
@@ -6218,7 +6260,7 @@ namespace AppShelf
                         (incoming.State=="moved"||incoming.State=="snoozed"||
                          !TerminalAction(incoming)||StringComparer.Ordinal.Compare(incoming.Original,root.DueLocal)>=0))
                     {
-                        if(!incoming.Install(doc,root,null)) { result.SkippedOccurrences++; continue; }
+                        if(!incoming.Install(doc,root,null)) { AddUnmatched(result,doc,id,incoming,"cannot-apply"); continue; }
                         result.Applied++;
                     }
                     if(journal.ApplyRemote(remote,delegate { })) result.Applied++;
@@ -6595,6 +6637,7 @@ namespace AppShelf
                 }
                 var checkedPending=ReconcileHistoricalQueue(db,current,journal,result,pending,views);
                 MergeSlots(db,current,journal,groups,result,checkedPending,views,rescheduled);
+                journal.StoreUnmatched(result.Unmatched);
                 // First-sync confirmation imports schedules before occurrences.
                 // Never arm a restored row in that gap or after an incomplete pass.
                 if(result.SkippedOccurrences==0&&result.Conflicts.Count==0)
@@ -6821,6 +6864,7 @@ namespace AppShelf
         {
             internal string Kind; // occurrence or series
             internal string HistoricalChoicesEncoded;
+            internal string DiagnosticReason;
             internal IList<HistoricalVariant> HistoricalVariants;
             internal string RecordId,SeriesId,RemoteObject,Title,Original,Device;
             internal string LocalState,LocalEffective,RemoteState,RemoteEffective;
@@ -6838,7 +6882,7 @@ namespace AppShelf
         // Raw conflict data for the UI. Localized text is built in Reminders.cs
         // so the storage layer never contains user-facing literals. Only the
         // conflicting rows are read; a large history is never loaded here.
-        internal IList<ReminderSyncConflictDisplay> ReadSyncConflicts()
+        internal IList<ReminderSyncConflictDisplay> ReadSyncConflicts(bool includeDiagnostics=false)
         {
             lock(gate)
             using(var db=new ReminderSqlConnection(path,1))
@@ -6848,8 +6892,9 @@ namespace AppShelf
                 var journal=new ReminderSqlSyncJournal(db);
                 var stored=journal.Conflicts();
                 var seriesStored=journal.SeriesConflicts();
+                var diagnostics=includeDiagnostics?journal.Unmatched():new List<ReminderUnmatchedDetail>();
                 var result=new List<ReminderSyncConflictDisplay>();
-                if(stored.Count==0&&seriesStored.Count==0)
+                if(stored.Count==0&&seriesStored.Count==0&&diagnostics.Count==0)
                 {
                     db.Exec("COMMIT;");
                     return result.AsReadOnly();
@@ -6999,6 +7044,13 @@ namespace AppShelf
                         Device=row.RemoteDevice,
                         Detected=row.Detected
                     });
+                }
+                foreach(var item in diagnostics)
+                {
+                    if(result.Exists(r=>r.RecordId==item.Id)) continue;
+                    result.Add(new ReminderSyncConflictDisplay {Kind="diagnostic",RecordId=item.Id,SeriesId=item.Series,
+                        Title=item.Title,Original=item.Original,RemoteState=item.State,RemoteEffective=item.Effective,
+                        DiagnosticReason=item.Reason,LocalChoiceUnavailable="cloud-unverified",RemoteChoiceUnavailable="cloud-unverified"});
                 }
                 db.Exec("COMMIT;");
                 return result.AsReadOnly();

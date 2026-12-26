@@ -972,6 +972,10 @@ internal static class SnapshotProbe
             db.SaveSnapshots(state,null); peer.SaveSnapshots(peerState,null);
             var before=Read(db);
             var result=client.Synchronize();
+            if(result.SkippedOccurrences!=1)
+                Console.WriteLine("SYNTHETIC {0} diagnostics={1}; root restore={2},anchor={3},due={4}",label,
+                    String.Join(";",db.ReadSyncConflicts(true).Select(r=>r.Kind+":"+r.Original+":"+r.DiagnosticReason+":"+r.RemoteState)),
+                    Read(db).Reminders[0].AwaitingRestoreCheck,Read(db).Reminders[0].SyncAnchorLocal,Read(db).Reminders[0].DueLocal);
             Check(result.SkippedOccurrences==1&&result.ConflictCount==1&&result.PendingCount==0&&result.Applied==0&&
                 ReminderInitialSeriesSync.SameDocument(before,Read(db)),
                 "confirmed old cloud terminals weren't separated from a missing causal chain; skip="+result.SkippedOccurrences+" conflicts="+result.ConflictCount);

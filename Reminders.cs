@@ -2138,6 +2138,21 @@ namespace AppShelf
         }
         internal static string Explanation(SqliteReminderStore.ReminderSyncConflictDisplay row)
         {
+            if(row.Kind=="diagnostic")
+            {
+                string reason;
+                switch(row.DiagnosticReason)
+                {
+                    case "unreadable": reason=UiLanguage.T("Не удалось прочитать действие из облака.","The cloud action could not be decoded."); break;
+                    case "missing-schedule": reason=UiLanguage.T("Нет подтверждённого актуального расписания для этого срабатывания.","No verified current schedule is available for this occurrence."); break;
+                    case "pending": reason=UiLanguage.T("Есть локальное изменение, которое ещё не подтверждено облаком.","A local edit has not yet been confirmed by the cloud."); break;
+                    case "restore-review": reason=UiLanguage.T("Восстановленное напоминание ожидает проверки.","The restored reminder is awaiting verification."); break;
+                    case "cannot-apply": reason=UiLanguage.T("Действие нельзя безопасно применить к текущему расписанию.","The action cannot safely be applied to the current schedule."); break;
+                    default: reason=UiLanguage.T("Не хватает подтверждения происхождения старого действия, чтобы безопасно выбрать вариант.","There is not enough proof of the old action to safely choose a version."); break;
+                }
+                return reason+" "+UiLanguage.T("Данные сохранены, остальные записи продолжают обмен. Без подтверждённых вариантов выбор недоступен.",
+                    "Data is retained; other records keep syncing. Choice is unavailable without verified versions.");
+            }
             if(row.HistoricalVariants!=null)
                 return UiLanguage.T("Старое срабатывание больше не входит в расписание, но в облаке остались разные варианты. Выберите, какой сохранить. Текущее расписание не изменится. Выбранный открытый вариант станет отдельным делом; остальные старые варианты будут закрыты.",
                     "This old occurrence no longer belongs to the schedule, but different versions remain in the cloud. Choose which one to keep. The current schedule will not change. An open version becomes a separate reminder; the other old versions will be closed.");
@@ -9134,7 +9149,7 @@ namespace AppShelf
                 int pending = -1;
                 rows = ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store) {
                     pending = store.PendingChangeCount();
-                    return store.ReadSyncConflicts();
+                    return store.ReadSyncConflicts(true);
                 });
                 RenderSyncHealth(pending);
             }
@@ -9147,7 +9162,7 @@ namespace AppShelf
                     _reminderSyncStatus.Text = UiLanguage.T("Не удалось проверить очередь и конфликты", "Could not check queue and conflicts");
             }
             _reminderSyncConflictRows = rows;
-            int historical=0; foreach(var row in rows) if(row.HistoricalVariants!=null) historical++;
+            int historical=0; foreach(var row in rows) if(row.HistoricalVariants!=null||row.Kind=="diagnostic") historical++;
             _reminderSyncConflicts.Text = rows.Count == 0 ? "" : historical>0
                 ? String.Format(UiLanguage.T("Срабатываний требуют проверки: {0}. Остальные записи синхронизируются.",
                     "Occurrences needing review: {0}. Other records keep syncing."),rows.Count)
@@ -9302,7 +9317,12 @@ namespace AppShelf
                     ReminderConflictText.Explanation(selected);
                 if(selected.OpenOccurrences>0&&selected.Kind=="series") help.Text+="\n"+
                     UiLanguage.T("Открытых срабатываний: ","Open occurrences: ")+selected.OpenOccurrences;
-                if(selected.HistoricalVariants!=null)
+                if(selected.Kind=="diagnostic")
+                {
+                    var actual=Text(UiLanguage.T("Известное действие: ","Known action: ")+ReminderConflictText.Action(selected.RemoteState,selected.RemoteEffective),
+                        13,palette.Text); actual.TextWrapping=TextWrapping.Wrap; actual.Margin=new Thickness(0,3,0,8); choices.Children.Add(actual);
+                }
+                else if(selected.HistoricalVariants!=null)
                 {
                     int index=0; foreach(var variant in selected.HistoricalVariants) buildHistorical(variant,index++);
                 }
@@ -9322,7 +9342,7 @@ namespace AppShelf
                     string full=ReminderConflictText.Title(row.Title);
                     var elements=new StringInfo(full);
                     string compact=elements.LengthInTextElements>32?elements.SubstringByTextElements(0,31)+"…":full;
-                    if(row.HistoricalVariants!=null) compact+=" · "+ReminderConflictText.Slot(row.Original);
+                    if(row.HistoricalVariants!=null||row.Kind=="diagnostic") compact+=" · "+ReminderConflictText.Slot(row.Original);
                     var item=new ComboBoxItem{Content=(++index).ToString()+". "+compact,Tag=row,ToolTip=full};
                     System.Windows.Automation.AutomationProperties.SetName(item,full);
                     list.Items.Add(item);

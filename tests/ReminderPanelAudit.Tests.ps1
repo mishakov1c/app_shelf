@@ -4727,6 +4727,54 @@ public static partial class IndependentAudit
         finally { if(dialog!=null)dialog.Close();w.Close();Drain(); }
     }
 
+    private static void HistoricalReviewDialogEvidence()
+    {
+        MainWindow w=Open(); Window dialog=null;
+        try
+        {
+            var old=DateTime.Today.AddDays(-4).AddHours(9);
+            var review=new SqliteReminderStore.ReminderSyncConflictDisplay {Kind="occurrence",RecordId="historical-review",
+                SeriesId="synthetic-root",Title="Проверить документы",Original=ReminderStore.ToValue(old),OutdatedSlot=true,
+                LocalState="skipped",RemoteState="snoozed",LocalDevice="fixture-local",Device="fixture-cloud",
+                HistoricalVariants=new List<SqliteReminderStore.HistoricalVariant> {
+                    new SqliteReminderStore.HistoricalVariant{ObjectName="synthetic-accepted",State="skipped",Accepted=true},
+                    new SqliteReminderStore.HistoricalVariant{ObjectName="synthetic-snoozed",State="snoozed",Effective=ReminderStore.ToValue(old.AddMinutes(30))},
+                    new SqliteReminderStore.HistoricalVariant{ObjectName="synthetic-moved",State="moved",Effective=ReminderStore.ToValue(old.AddHours(2))}
+                }};
+            var diagnostic=new SqliteReminderStore.ReminderSyncConflictDisplay {Kind="diagnostic",RecordId="diagnostic",
+                Title="Забрать посылку",Original=ReminderStore.ToValue(old.AddHours(1)),RemoteState="skipped",
+                DiagnosticReason="unproved-history"};
+            var listing=new List<SqliteReminderStore.ReminderSyncConflictDisplay>{review,diagnostic};
+            typeof(MainWindow).GetField("_reminderSyncConflictRows",Private).SetValue(w,listing);
+            string path=Environment.GetEnvironmentVariable("APPSHELF_INBOX_CI_IMAGES");
+            foreach(bool dark in new[]{true,false})
+            {
+                dialog=(Window)Call(w,"CreateReminderConflictWindow",w,dark);dialog.Show();Drain();dialog.UpdateLayout();
+                var choices=Controls<RadioButton>(dialog);
+                Assert(choices.Count==3&&choices.All(x=>x.IsChecked!=true)&&!Button(dialog,"Применить").IsEnabled,
+                    "Historical review must present all three real variants with no preselection");
+                Assert(HasTitle(dialog,review.Title)&&Controls<TextBlock>(dialog).Any(x=>x.Text.Contains("Текущее расписание не изменится")),
+                    "Historical review lacks affected title or schedule preservation explanation");
+                Assert(Controls<ComboBox>(dialog).Single().Items.Count==2,"Missing current unmatched diagnostic");
+                if(!String.IsNullOrEmpty(path))
+                {
+                    Directory.CreateDirectory(path);
+                    NativeConflictPicture(dialog,path,"sync-historical-review-"+(dark?"dark":"light"));
+                }
+                choices[2].IsChecked=true; Drain();
+                Assert(Button(dialog,"Применить").IsEnabled&&choices[0].IsChecked!=true,"Historical alternate can't be selected");
+                Controls<ComboBox>(dialog).Single().SelectedIndex=1;Drain();
+                Assert(!Button(dialog,"Применить").IsEnabled&&Controls<RadioButton>(dialog).Count==0&&
+                    Controls<TextBlock>(dialog).Any(x=>x.Text.Contains("не хватает подтверждения")||x.Text.Contains("Не хватает подтверждения")),
+                    "Unproved action diagnostic must not permit invented resolution");
+                if(!String.IsNullOrEmpty(path))
+                    NativeConflictPicture(dialog,path,"sync-unmatched-detail-"+(dark?"dark":"light"));
+                dialog.Close();dialog=null;Drain();
+            }
+        }
+        finally {if(dialog!=null)dialog.Close();w.Close();Drain();}
+    }
+
     public static void Run()
     {
         Application app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -4736,6 +4784,7 @@ public static partial class IndependentAudit
         Case("REM-002 Inbox: whole series from real Today widget and editor, cancel/stale/repeat, same ID and retired alerts", SeriesInboxLifecycle);
         Case("REM-002 deferred ordinary editor: independent reload, actual same-item change, one conversion confirmation", DeferredReminderEditor);
         Case("REM-002 conflict dialog: explicit selection, changed fields, unavailable explanations, both themes and compact 125%", ConflictDialogEvidence);
+        Case("REM-002 historical review: all actual variants, explicit selection and read-only unmatched reason; both themes", HistoricalReviewDialogEvidence);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);
         Case("Interaction: Add contrast and tooltip close, reminder row, keyboard focus and light floating themes", InteractionStates);
         Case("Unified icons: original Lucide vectors, uniform sizes, hit targets, states, themes and no text glyphs", UnifiedIcons);
