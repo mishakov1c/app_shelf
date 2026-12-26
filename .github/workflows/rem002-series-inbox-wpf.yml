@@ -1,0 +1,35 @@
+name: Verify exact native WPF whole-series Inbox and icons
+on:
+  push:
+    branches: [verify/rem002-series-inbox-wpf]
+    paths: ['.github/workflows/rem002-series-inbox-wpf.yml']
+permissions:
+  contents: read
+jobs:
+  native-wpf:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: '4d83ed615c2965691f0ef7887c23885db241df28'
+          persist-credentials: false
+      - name: Run exact isolated WPF audit with synthetic fixtures
+        shell: powershell
+        env:
+          APPSHELF_WIDGET_CI_IMAGES: ${{ runner.temp }}/widget-images
+          APPSHELF_INBOX_CI_IMAGES: ${{ runner.temp }}/inbox-images
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git rev-parse HEAD) -ne '4d83ed615c2965691f0ef7887c23885db241df28') { throw 'wrong exact source' }
+          & powershell.exe -NoProfile -STA -File tests/ReminderPanelAudit.Tests.ps1
+          if($LASTEXITCODE -ne 0){throw 'native WPF regression failed'}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: AppShelf-beta3-native-WPF
+          path: |
+            ${{ runner.temp }}/widget-images/**
+            ${{ runner.temp }}/inbox-images/**
+          if-no-files-found: warn
