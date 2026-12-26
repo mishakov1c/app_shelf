@@ -1,4 +1,4 @@
-name: REM-002 series Inbox final native causal correction
+name: REM-002 series Inbox final strict numeric causal gate
 on:
   push:
     branches: [verify/rem002-series-inbox-baseline-20261226]
@@ -12,12 +12,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf
-          ref: 'd59a214767823084ef11a325e25812ac61c152ce'
+          ref: '82b39a3b68c8b002e1ac0533aaf86901c31f8af1'
           persist-credentials: false
-      - name: Run exact candidate two-peer SQLite and causal conflict regression
+      - name: Run exact candidate two-peer SQLite and numeric causal conflict regression
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          if((git rev-parse HEAD) -ne 'd59a214767823084ef11a325e25812ac61c152ce') { throw 'wrong exact source' }
+          if((git rev-parse HEAD) -ne '82b39a3b68c8b002e1ac0533aaf86901c31f8af1') { throw 'wrong exact source' }
           & powershell.exe -NoProfile -STA -File tests/rem002-golden/InboxGoldenProbe.ps1 -Repo $pwd.Path -Simulation
           if($LASTEXITCODE -ne 0){throw 'candidate native regression failed'}
