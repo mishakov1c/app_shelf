@@ -114,7 +114,12 @@ internal static class SnapshotProbe
         {
             File.Copy(Path.Combine(output,"fixture.sqlite"),path);
             foreach(var file in Directory.GetFiles(Path.Combine(output,"resolved"),"*.json"))
-                root.Child.Files.Add(Path.GetFileName(file),File.ReadAllText(file));
+            {
+                string name=Path.GetFileName(file), raw=File.ReadAllText(file);
+                if(name==ReminderSyncSpace.ObjectName) root.Files.Add(name,raw);
+                else root.Child.Files.Add(name,raw);
+            }
+            Check(root.Files.ContainsKey(ReminderSyncSpace.ObjectName),"returned native space marker missing");
             var db=new SqliteReminderStore(path); var client=new ReminderSyncClient(db,root);
             Check(db.CanEditInbox(),"returned fixture not in active v3");
             var before=Read(db);
@@ -200,6 +205,8 @@ internal static class SnapshotProbe
         pc.SaveSnapshots(localState,null); peer.SaveSnapshots(peerState,null);
         var stage=Path.Combine(output,"unresolved"); Directory.CreateDirectory(stage);
         foreach(var pair in root.Child.Files) File.WriteAllText(Path.Combine(stage,pair.Key),pair.Value,new System.Text.UTF8Encoding(false));
+        Check(root.Files.ContainsKey(ReminderSyncSpace.ObjectName),"native space marker missing");
+        File.WriteAllText(Path.Combine(stage,ReminderSyncSpace.ObjectName),root.Files[ReminderSyncSpace.ObjectName],new System.Text.UTF8Encoding(false));
         pc.CreateSnapshot(Path.Combine(output,"fixture.sqlite"));
         var first=x.Synchronize();
         Check(first.SkippedOccurrences==9&&first.ConflictCount==9&&first.PendingCount==0&&
