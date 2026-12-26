@@ -197,7 +197,10 @@ internal static class InboxGoldenProbe
         var oldRule=ReminderSyncSeries.Project(SyntheticSeries("causal-root","Synthetic",new DateTime(2035,2,8,10,0,0),oldEpoch));
         var target=ReminderSyncSeries.Project(new ReminderItem{Id=oldRule.Id,Title=oldRule.Title,Kind="inbox",ScheduleEpoch=nextEpoch,
             InboxRank="1024",Repeat="once",Active=false,ExplicitlyActive=true,TaskCompleted=false});
-        var prior=new ReminderSyncEnvelope{Collection="reminders",RecordId=oldRule.Id,DeviceId="old-author",Counter=10,SchemaVersion=2,Payload=oldRule.Encode()};
+        var prior=new ReminderSyncEnvelope{Collection="reminders",RecordId=oldRule.Id,DeviceId="old-author",Counter=10,SchemaVersion=2};
+        var oldStamp=ReminderFieldMerge.Revision(prior);
+        oldRule.FieldRevisions=oldStamp+";"+oldStamp+";"+oldStamp;
+        prior.Payload=oldRule.Encode();
         Func<string,long,ReminderSyncEnvelope> make=delegate(string author,long counter) {
             var row=new ReminderSyncEnvelope{Collection="reminders",RecordId=oldRule.Id,DeviceId=author,Counter=counter,SchemaVersion=2};
             var stamp=ReminderFieldMerge.Revision(row);target.RankRevision=stamp;target.FieldRevisions=stamp+";"+stamp+";"+stamp;
