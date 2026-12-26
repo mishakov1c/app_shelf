@@ -313,7 +313,7 @@ internal static class SnapshotProbe
         review=pc.ReadSyncConflicts(true).Single();
         // A verified successor head changed after the dialog was opened.
         var replacement=RemoteTerminal(action,201); replacement.DeviceId=record.DeviceId;
-        RewriteSingleFixtureHeads(space,new[]{replacement});
+        RewriteSingleFixtureHeads(space,peer,new[]{replacement});
         stale=x.ResolveConflict(review.RecordId,false,review.RemoteObject,review,review.HistoricalVariants[0].ObjectName);
         Check(stale.Status=="stale"&&pc.PendingChangeCount()==0,"stale verified heads allowed an old decision");
         review=pc.ReadSyncConflicts(true).Single();
@@ -338,7 +338,7 @@ internal static class SnapshotProbe
         var laterParent=RemoteTerminal(laterAction,next+1); laterParent.DeviceId="later-confirm-fixture";
         var laterWitness=RemoteTerminal(laterAction.WithOrigin(laterParent,ReminderStore.ToValue(DateTime.Now)),next+2);
         laterWitness.DeviceId=laterParent.DeviceId;
-        RewriteSingleFixtureHeads(space,new[]{newerEquivalent,laterParent,laterWitness},true);
+        RewriteSingleFixtureHeads(space,peer,new[]{newerEquivalent,laterParent,laterWitness},true);
         pass=x.Synchronize();
         Check(pass.SkippedOccurrences==0&&pass.ConflictCount==0,"later equivalent successor or newer cycle reopened known closure");
         CheckSingleConfirmed(pc,before);
@@ -349,26 +349,27 @@ internal static class SnapshotProbe
         // another head retains an actual old matching witness.
         var rival=RemoteTerminal(TerminalAction(action.Series,DateTime.Today.AddDays(-4).AddHours(9),"moved"),next+100);
         rival.DeviceId="new-real-rival";
-        RewriteSingleFixtureHeads(space,new[]{rival});
+        RewriteSingleFixtureHeads(space,peer,new[]{rival});
         pass=x.Synchronize();
         Check(pass.SkippedOccurrences>=1&&pc.ReadSyncConflicts(true).Any(r=>r.RecordId==record.RecordId)&&
             Read(pc).Reminders.All(r=>String.IsNullOrEmpty(r.ParentId)),"new real rival was silently closed or resurrected");
         Console.WriteLine("PASS no-baseline legacy singleton explicit confirmation; stale actual heads; peer and fresh profile after newer equivalent and closed cycle; real rival retained; restart/schedule unchanged");
     }
 
-    private static void RewriteSingleFixtureHeads(string space,IEnumerable<ReminderSyncEnvelope> additions,bool compact=false)
+    private static void RewriteSingleFixtureHeads(string space,SqliteReminderStore writer,IEnumerable<ReminderSyncEnvelope> additions,bool compact=false)
     {
         var heads=root.Child.Files.Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).ToList();
-        foreach(var pair in heads)
-        {
-            var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
-            var rows=old.Records.Concat(additions).GroupBy(e=>e.ObjectName()).Select(g=>g.First()).ToList();
-            if(compact) rows=ReminderSnapshotV2.Compact(rows,DateTime.Today,new HashSet<string>());
-            var next=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,rows);
-            next.Version=old.Version; next.Gate=old.Gate;
-            string raw=next.Encode(),name=next.Name(raw);
-            root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);
-        }
+        var state=writer.LoadSnapshots(space);
+        string oldName=state["own"];
+        var old=ReminderSnapshotV2.Decode(space,oldName,root.Child.Files[oldName]);
+        var rows=heads.SelectMany(pair=>ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Records)
+            .Concat(additions).GroupBy(e=>e.ObjectName()).Select(g=>g.First()).ToList();
+        if(compact) rows=ReminderSnapshotV2.Compact(rows,DateTime.Today,new HashSet<string>());
+        var next=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,rows);
+        next.Version=old.Version; next.Gate=old.Gate;
+        string raw=next.Encode(),name=next.Name(raw);
+        root.Child.Files.Remove(oldName); root.Child.Files.Add(name,raw);
+        state.Remove(oldName); state[name]=raw; state["own"]=name; writer.SaveSnapshots(state,null);
     }
 
     private static void CheckSingleConfirmed(SqliteReminderStore db,ReminderDocument before)
