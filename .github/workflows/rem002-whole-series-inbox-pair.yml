@@ -1,13 +1,13 @@
-name: REM-002 exact native whole-series Inbox pair
+name: REM-001/002 exact stable native pair
 on:
   push:
-    branches: [verify/rem002-whole-series-inbox-pair-20261226]
+    branches: [verify/rem002-compact-stable-pair-20261226]
     paths: ['.github/workflows/rem002-whole-series-inbox-pair.yml','tests/rem002-series-pair/**']
 permissions:
   contents: read
 env:
-  PC_SHA: 'c93c27081eb64fcb348f3d2ee2e71e8439a8e043'
-  ANDROID_SHA: 'd0b0847c1b0301df43c30426006ce6f9124e28d7'
+  PC_SHA: '9155f37044e6c8d1f9469e1fbcf33c0b623fd0d0'
+  ANDROID_SHA: '2a25fd464843d52446678e26cbda3684345d07b7'
   REMINDER_TODAY_PAIR: '1'
 jobs:
   windows-export:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf
-          ref: 'c93c27081eb64fcb348f3d2ee2e71e8439a8e043'
+          ref: '9155f37044e6c8d1f9469e1fbcf33c0b623fd0d0'
           path: pc
           persist-credentials: false
       - name: Exact Windows SQLite series stages and standard occurrence export
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/PocketHub
-          ref: 'd0b0847c1b0301df43c30426006ce6f9124e28d7'
+          ref: '2a25fd464843d52446678e26cbda3684345d07b7'
           path: android
           persist-credentials: false
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf
-          ref: 'c93c27081eb64fcb348f3d2ee2e71e8439a8e043'
+          ref: '9155f37044e6c8d1f9469e1fbcf33c0b623fd0d0'
           path: pc
           persist-credentials: false
       - uses: actions/download-artifact@v5
