@@ -408,7 +408,7 @@ jobs:
 
       - name: Verify Inbox shared golden wire fixtures and isolated two-device exchange
         if: >-
-          ${{ (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: powershell
         run: |
           & tests\rem002-golden\InboxGoldenProbe.ps1 -Repo $PWD.Path -Simulation
@@ -416,7 +416,7 @@ jobs:
 
       - name: Upload Inbox WPF synthetic screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Inbox-WPF-${{ github.sha }}
@@ -547,7 +547,7 @@ jobs:
 
       - name: Upload synthetic WPF reminder widget screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/appshelf-beta4-aggregate' || github.ref_name == 'feature/reminder-widget-single-line' || github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/appshelf-beta4-aggregate' || github.ref_name == 'feature/reminder-widget-single-line' || github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-reminder-widget-WPF-${{ github.sha }}
