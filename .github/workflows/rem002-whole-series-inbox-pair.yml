@@ -1,0 +1,138 @@
+name: REM-002 exact native whole-series Inbox pair
+on:
+  push:
+    branches: [verify/rem002-whole-series-inbox-pair-20261226]
+    paths: ['.github/workflows/rem002-whole-series-inbox-pair.yml','tests/rem002-series-pair/**']
+permissions:
+  contents: read
+env:
+  PC_SHA: 'd59a214767823084ef11a325e25812ac61c152ce'
+  ANDROID_SHA: 'd359188d8a5bb0ec2d314da0d5ad1ed214e8bebc'
+  REMINDER_TODAY_PAIR: '1'
+jobs:
+  windows-export:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: verification
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: 'd59a214767823084ef11a325e25812ac61c152ce'
+          path: pc
+          persist-credentials: false
+      - name: Exact Windows SQLite series stages and standard occurrence export
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git -C pc rev-parse HEAD) -ne $env:PC_SHA){throw 'wrong exact Windows SHA'}
+          $pair=Join-Path $env:RUNNER_TEMP 'native-pair'
+          $env:REMINDER_V2_EXPORT=Join-Path $pair 'standard'
+          $env:SERIES_INBOX_PAIR=Join-Path $pair 'series'
+          New-Item -ItemType Directory -Force -Path $env:REMINDER_V2_EXPORT,$env:SERIES_INBOX_PAIR | Out-Null
+          & powershell.exe -NoProfile -STA -File pc/tests/ReminderPanelAudit.Tests.ps1 -OccurrencePair
+          if($LASTEXITCODE -ne 0){throw 'standard occurrence export failed'}
+          & powershell.exe -NoProfile -STA -File verification/tests/rem002-series-pair/SeriesInboxWireProbe.ps1 -Repo (Join-Path $pwd 'pc') -Mode export
+          if($LASTEXITCODE -ne 0){throw 'native series stage export failed'}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-windows-series-native-wire
+          path: '${{ runner.temp }}/native-pair/**'
+          if-no-files-found: error
+  android-native:
+    needs: windows-export
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/PocketHub
+          ref: 'd359188d8a5bb0ec2d314da0d5ad1ed214e8bebc'
+          path: android
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+          cache-read-only: true
+      - uses: actions/download-artifact@v5
+        with:
+          name: exact-windows-series-native-wire
+          path: '${{ runner.temp }}/native-pair'
+      - name: Exact Android Room consumes all Windows stages, emits actual Android operations
+        run: |
+          set -euo pipefail
+          test "$(git -C android rev-parse HEAD)" = "$ANDROID_SHA"
+          cd android
+          target=app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt
+          python3 - "$target" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1]); s=p.read_text()
+          target="    fun seriesInboxNativeWindowsStages() = runBlocking<Unit> {"
+          assert s.count(target)==1
+          p.write_text(s.replace(target,"    @Test fun seriesInboxNativeWindowsStages() = runBlocking<Unit> {"))
+          PY
+          test "$(git diff --name-only)" = "$target"
+          git diff -- "$target"
+          bash tools/ci_prepare_robolectric_sdks.sh
+          export REMINDER_V2_INTEROP="$RUNNER_TEMP/native-pair/standard"
+          export SERIES_INBOX_PAIR="$RUNNER_TEMP/native-pair/series"
+          gradle :app:testDebugUnitTest --no-daemon \
+            --tests dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.windowsFileToRoomAndBack \
+            --tests dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.seriesInboxNativeWindowsStages
+          test "$(find "$REMINDER_V2_INTEROP/reply" -name 'ph2-*.json' | wc -l)" -eq 1
+          for stage in reply-inbox reply; do
+            test -f "$SERIES_INBOX_PAIR/$stage/ph-space-v1.json"
+            test "$(find "$SERIES_INBOX_PAIR/$stage" -name 'ph2-*.json' | wc -l)" -ge 1
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          cases=[c for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
+          for expected in ("windowsFileToRoomAndBack","seriesInboxNativeWindowsStages"):
+              matches=[c for c in cases if c.get("name")==expected and not any(c.find(x) is not None for x in ("failure","skipped","error"))]
+              assert len(matches)==1,expected
+              print(expected+" PASS")
+          PY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-android-series-native-wire
+          path: '${{ runner.temp }}/native-pair/**'
+          if-no-files-found: error
+  windows-native-import:
+    needs: android-native
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: verification
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: 'd59a214767823084ef11a325e25812ac61c152ce'
+          path: pc
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: exact-android-series-native-wire
+          path: '${{ runner.temp }}/native-pair'
+      - name: Exact Windows SQLite consumes Android native Inbox/one-off and missed intermediate, then standard reply
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git -C pc rev-parse HEAD) -ne $env:PC_SHA){throw 'wrong exact Windows SHA'}
+          $pair=Join-Path $env:RUNNER_TEMP 'native-pair'
+          $env:SERIES_INBOX_PAIR=Join-Path $pair 'series'
+          & powershell.exe -NoProfile -STA -File verification/tests/rem002-series-pair/SeriesInboxWireProbe.ps1 -Repo (Join-Path $pwd 'pc') -Mode verify
+          if($LASTEXITCODE -ne 0){throw 'native Android reply did not converge'}
+          $env:REMINDER_V2_INTEROP=Join-Path $pair 'standard'
+          & powershell.exe -NoProfile -STA -File pc/tests/ReminderSnapshot.Tests.ps1
+          if($LASTEXITCODE -ne 0){throw 'standard native roundtrip and snapshot regression failed'}
