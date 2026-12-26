@@ -45,6 +45,13 @@ jobs:
             Write-Host "AppShelf candidate: $version, $($executable.Length) bytes, SHA-256 $digest"
           }
 
+      - name: Test PW010 private media transport and offline QR first
+        if: github.ref_name == 'feature/pw010-media-pc'
+        shell: powershell
+        run: |
+          & powershell.exe -NoProfile -STA -File tests\MediaPcRemote.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw "PW010 synthetic TLS and QR verification failed" }
+
       - name: Export synthetic reminder actions for the PocketHub round trip
         shell: powershell
         run: |

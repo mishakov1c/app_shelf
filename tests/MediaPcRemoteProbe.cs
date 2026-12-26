@@ -161,6 +161,8 @@ namespace AppShelf
                     Check(reopened.Pin==pin&&reopened.Identity.PcId==pc&&reopened.Identity.Phones.Count==1&&reopened.Identity.Phones[0].CredentialHash==MediaPcWire.TokenHash(secret),"local identity persistence");
                 Check(MediaPcWire.SameSubnet(IPAddress.Parse("192.168.1.10"),IPAddress.Parse("192.168.1.199"),IPAddress.Parse("255.255.255.0")),"private same subnet");
                 Check(!MediaPcWire.SameSubnet(IPAddress.Parse("192.168.1.10"),IPAddress.Parse("192.168.2.1"),IPAddress.Parse("255.255.255.0")),"different subnet rejected");
+                var privateInterfaces=MediaPcInterface.PrivateInterfaces();
+                Check(privateInterfaces.TrueForAll(n=>MediaPcWire.IsPrivate(n.Address)&&MediaPcWire.SameSubnet(n.Address,n.Address,n.Mask)),"native NLM private addresses only");
                 Check(MediaPcWire.Label(" A\u202e\tB\u2066 ",64)=="A B","format/whitespace normalized");
                 foreach(byte[] malformed in new[]{new byte[]{0xff,0xfe,0x7b,0x00,0x7d,0x00},new byte[]{0xef,0xbb,0xbf,0x7b,0x7d},new byte[]{0x7b,0xff,0x7d}}) {
                     bool rejected=false; try { MediaPcWire.Object(malformed,new string[0],new string[0]); } catch(InvalidDataException){rejected=true;} catch(System.Text.DecoderFallbackException){rejected=true;}

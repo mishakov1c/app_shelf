@@ -22,7 +22,12 @@ try{
     if($compiled.Errors.HasErrors){throw ($compiled.Errors | Out-String)}
     $type=$compiled.CompiledAssembly.GetType('AppShelf.MediaPcRemoteProbe',$true)
     $fixture=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixtures/pw010-wire.json') -Raw | ConvertFrom-Json
-    $type.GetMethod('Run').Invoke($null,@((Join-Path $temp 'media.identity'),[string]$fixture.qr))
+    $mediaPath=[string](Join-Path $temp 'media.identity')
+    $uri=[string]$fixture.qr
+    $invokeArgs=New-Object 'System.Object[]' 2
+    $invokeArgs[0]=$mediaPath.PSObject.BaseObject
+    $invokeArgs[1]=$uri.PSObject.BaseObject
+    [void]$type.GetMethod('Run').Invoke($null,$invokeArgs)
     # Independent production QR decode, using a pinned test-only official Maven artifact.
     $jar=Join-Path $temp 'zxing-core-3.5.4.jar'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.4/core-3.5.4.jar' -MaximumRedirection 0 -OutFile $jar
