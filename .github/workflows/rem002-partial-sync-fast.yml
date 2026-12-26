@@ -1,0 +1,21 @@
+name: Partial historical review native SQLite exact probe
+on:
+  push:
+    branches: [verify/rem002-partial-sync-fast-win]
+    paths: ['.github/workflows/rem002-partial-sync-fast.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 'df0e609e212201078ceab5198648cb18559c7602'
+          persist-credentials: false
+      - name: Exact native historical review regression
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -ne 'df0e609e212201078ceab5198648cb18559c7602') { throw 'Candidate mismatch' }
+          & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
+          if ($LASTEXITCODE) { throw 'Native snapshot regression failed' }
