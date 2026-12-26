@@ -311,6 +311,12 @@ internal static class SnapshotProbe
         var stale=x.ResolveConflict(review.RecordId,false,review.RemoteObject,review,review.HistoricalVariants[0].ObjectName);
         Check(stale.Status=="stale"&&pc.PendingChangeCount()==0,"stale review wrote a decision");
         review=pc.ReadSyncConflicts(true).Single();
+        // A verified successor head changed after the dialog was opened.
+        var replacement=RemoteTerminal(action,201); replacement.DeviceId=record.DeviceId;
+        RewriteSingleFixtureHeads(space,new[]{replacement});
+        stale=x.ResolveConflict(review.RecordId,false,review.RemoteObject,review,review.HistoricalVariants[0].ObjectName);
+        Check(stale.Status=="stale"&&pc.PendingChangeCount()==0,"stale verified heads allowed an old decision");
+        review=pc.ReadSyncConflicts(true).Single();
         var resolved=x.ResolveConflict(review.RecordId,false,review.RemoteObject,review,review.HistoricalVariants[0].ObjectName);
         Check(resolved.Status=="resolved"&&resolved.Pass.SkippedOccurrences==0&&resolved.Pass.PendingCount==0&&
             resolved.Pass.ConflictCount==0,"explicit singleton did not sync: "+resolved.Status+" "+resolved.Pass.SkippedOccurrences);
@@ -320,10 +326,49 @@ internal static class SnapshotProbe
         pc=new SqliteReminderStore(path); x=new ReminderSyncClient(pc,root);
         pass=x.Synchronize(); Check(pass.SkippedOccurrences==0&&pass.ConflictCount==0&&pass.PendingCount==0,"restart repeated review");
         CheckSingleConfirmed(pc,before);
+        // Later equivalent revision and a newer old closed slot, with its
+        // own actual confirmation, pass through real compaction and fresh receive.
+        var records=root.Child.Files.Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control)
+            .SelectMany(pair=>ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Records).ToList();
+        var winner=ReminderFieldMerge.Latest(records.Where(e=>e.RecordId==record.RecordId));
+        Check(SqliteReminderStore.MatchingTerminalWitness(winner,records)!=null,"actual confirmation missing in current published inventory");
+        long next=records.Max(e=>e.Counter)+10;
+        var newerEquivalent=RemoteTerminal(action,next); newerEquivalent.DeviceId=winner.DeviceId;
+        var laterAction=TerminalAction(action.Series,DateTime.Today.AddDays(-3).AddHours(9),"skipped");
+        var laterParent=RemoteTerminal(laterAction,next+1); laterParent.DeviceId="later-confirm-fixture";
+        var laterWitness=RemoteTerminal(laterAction.WithOrigin(laterParent,ReminderStore.ToValue(DateTime.Now)),next+2);
+        laterWitness.DeviceId=laterParent.DeviceId;
+        RewriteSingleFixtureHeads(space,new[]{newerEquivalent,laterParent,laterWitness},true);
+        pass=x.Synchronize();
+        Check(pass.SkippedOccurrences==0&&pass.ConflictCount==0,"later equivalent successor or newer cycle reopened known closure");
+        CheckSingleConfirmed(pc,before);
         var fresh=Join("confirmed-fresh",false); var freshPass=new ReminderSyncClient(fresh,root).Synchronize();
         Check(freshPass.SkippedOccurrences==0&&freshPass.ConflictCount==0,"fresh profile repeated historical review");
         CheckSingleConfirmed(fresh,before);
-        Console.WriteLine("PASS no-baseline legacy singleton explicit confirmation; stale protection; peer and fresh profile; restart, exact schedule and no old occurrence");
+        // A new real open rival is not a confirmed terminal just because
+        // another head retains an actual old matching witness.
+        var rival=RemoteTerminal(TerminalAction(action.Series,DateTime.Today.AddDays(-4).AddHours(9),"moved"),next+100);
+        rival.DeviceId="new-real-rival";
+        RewriteSingleFixtureHeads(space,new[]{rival});
+        pass=x.Synchronize();
+        Check(pass.SkippedOccurrences>=1&&pc.ReadSyncConflicts(true).Any(r=>r.RecordId==record.RecordId)&&
+            Read(pc).Reminders.All(r=>String.IsNullOrEmpty(r.ParentId)),"new real rival was silently closed or resurrected");
+        Console.WriteLine("PASS no-baseline legacy singleton explicit confirmation; stale actual heads; peer and fresh profile after newer equivalent and closed cycle; real rival retained; restart/schedule unchanged");
+    }
+
+    private static void RewriteSingleFixtureHeads(string space,IEnumerable<ReminderSyncEnvelope> additions,bool compact=false)
+    {
+        var heads=root.Child.Files.Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).ToList();
+        foreach(var pair in heads)
+        {
+            var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+            var rows=old.Records.Concat(additions).GroupBy(e=>e.ObjectName()).Select(g=>g.First()).ToList();
+            if(compact) rows=ReminderSnapshotV2.Compact(rows,DateTime.Today,new HashSet<string>());
+            var next=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,rows);
+            next.Version=old.Version; next.Gate=old.Gate;
+            string raw=next.Encode(),name=next.Name(raw);
+            root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);
+        }
     }
 
     private static void CheckSingleConfirmed(SqliteReminderStore db,ReminderDocument before)
