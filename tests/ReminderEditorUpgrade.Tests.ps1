@@ -9,7 +9,7 @@ if ($PSVersionTable.PSEdition -eq 'Core' -or [Threading.Thread]::CurrentThread.A
 $root = Split-Path $PSScriptRoot -Parent
 $candidate = Join-Path $root 'AppShelf.exe'
 $candidateVersion = (Get-Item -LiteralPath $candidate).VersionInfo.ProductVersion
-if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3')) {
+if ($candidateVersion -notin @('2.38.0-beta.1','2.38.0','2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3','2.44.0-beta.4')) {
     Write-Output 'SKIP: no pinned reminder editor upgrade for this candidate.'
     return
 }
@@ -127,8 +127,11 @@ if ($candidateVersion -in @('2.43.0-beta.3','2.43.0')) {
 if ($candidateVersion -eq '2.43.0') {
     $baselines += @{Version='2.43.0-beta.3'; Hash='c5c9c9eee066d07288d4ca0a4bcfa05501423d5575f9010950db09404b8b68c2'}
 }
-if ($candidateVersion -in @('2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3')) {
+if ($candidateVersion -in @('2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3','2.44.0-beta.4')) {
     $baselines = @(@{Version='2.43.0'; Hash='8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075'})
+}
+if ($candidateVersion -eq '2.44.0-beta.4') {
+    $baselines += @{Version='2.44.0-beta.3'; Hash='fc222202dc61ee47050c42daeca76d45bfd04bcf00178fe489dc89cb422a6aea'}
 }
 if ($candidateVersion -eq '2.44.0-beta.3') {
     $baselines += @{Version='2.44.0-beta.2'; Hash='8bc38d74b499840836bf506e059b8764a0729f95b7e2c57eec0000b70841c570'}
@@ -172,16 +175,16 @@ try {
         Invoke-Probe $stableDir 'capture'
         Confirm-Startup $next
         Invoke-Probe $nextDir 'verify'
-        if ($candidateVersion -in @('2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3')) {
+        if ($candidateVersion -in @('2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3','2.44.0-beta.4')) {
             Invoke-Probe $nextDir 'portable-export-v2'
-            if ($baseline.Version -in @('2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2')) {
+            if ($baseline.Version -in @('2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3')) {
                 Invoke-Probe $stableDir 'portable-accept-v2'
             } else {
                 Invoke-Probe $stableDir 'portable-reject-v2'
             }
         }
         Write-Output "PASS exact reminder editor upgrade $($baseline.Version) -> $candidateVersion"
-        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3')) {
+        if ($candidateVersion -in @('2.39.0-beta.1','2.39.0-beta.2','2.39.0','2.40.0-beta.1','2.40.0','2.40.1-beta.1','2.41.0-beta.1','2.41.0-beta.2','2.42.0-beta.1','2.42.0-beta.2','2.42.0-beta.3','2.42.0','2.43.0-beta.1','2.43.0-beta.2','2.43.0-beta.3','2.43.0','2.44.0-beta.1','2.44.0-beta.2','2.44.0-beta.3','2.44.0-beta.4')) {
             Write-Output "PASS exact Today upgrade published $($baseline.Version) -> candidate $candidateVersion; settings, shortcuts, reminder states, queue and cloud association unchanged"
         }
     }
