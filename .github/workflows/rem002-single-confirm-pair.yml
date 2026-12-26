@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   PC_SHA: '37b9d1bb2fe8c7afd67def0b6d72ee3751f78578'
-  ANDROID_SHA: 'bebbcd638ea3600a5221a3714ed71020fc4b86bd'
+  ANDROID_SHA: '31cb6d763ed1e6c5ccb2a1ac9124b1966f02499b'
 jobs:
   windows-export:
     runs-on: windows-latest
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/PocketHub
-          ref: 'bebbcd638ea3600a5221a3714ed71020fc4b86bd'
+          ref: '31cb6d763ed1e6c5ccb2a1ac9124b1966f02499b'
           fetch-depth: 0
           path: android
           persist-credentials: false
