@@ -9,6 +9,7 @@ using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Runtime.Serialization;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization.Json;
 using System.Security.Authentication;
 using System.Security.Cryptography;
@@ -82,6 +83,8 @@ namespace AppShelf
         // Reject duplicate/unknown keys or nested values. Only JSON scalars in command/pair objects.
         internal static Dictionary<string, string> Object(byte[] bytes, string[] strings, string[] bools)
         {
+            string utf8 = Utf8.GetString(bytes);
+            if (utf8.IndexOf('\0')>=0 || utf8.IndexOf('\ufeff')>=0) throw new InvalidDataException();
             var result = new Dictionary<string, string>(StringComparer.Ordinal);
             var q = new XmlDictionaryReaderQuotas { MaxDepth = 4, MaxStringContentLength = MaxRequestBody, MaxArrayLength = MaxRequestBody, MaxBytesPerRead = MaxRequestBody, MaxNameTableCharCount = 1024 };
             using (var r = JsonReaderWriterFactory.CreateJsonReader(bytes, q))
@@ -240,42 +243,108 @@ namespace AppShelf
         internal IPAddress Address, Mask;
         public override string ToString() { return Name + " · " + Address; }
 
-        // NLM is the public Windows network-category contract. Do not assume
-        // firewall rules from this category. Unknown/category lookup failures close access.
+        // These read-only COM projections use the public Windows SDK
+        // netlistmgr.h interface IDs and exact vtable order up to the last
+        // method used. No SetCategory or simulated profile methods exposed.
+        [ComImport,Guid("DCB00000-570F-4A9B-8D69-199FDBA5723B"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface INlmManager { INlmNetworks GetNetworks(int flags); }
+        [ComImport,Guid("DCB00003-570F-4A9B-8D69-199FDBA5723B"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface INlmNetworks
+        {
+            [return:MarshalAs(UnmanagedType.IUnknown)] object GetEnum();
+            [PreserveSig] int Next(uint count,[MarshalAs(UnmanagedType.Interface)] out INlmNetwork network,out uint fetched);
+        }
+        [ComImport,Guid("DCB00002-570F-4A9B-8D69-199FDBA5723B"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface INlmNetwork
+        {
+            [return:MarshalAs(UnmanagedType.BStr)] string GetName();
+            void SetName([MarshalAs(UnmanagedType.BStr)]string value);
+            [return:MarshalAs(UnmanagedType.BStr)] string GetDescription();
+            void SetDescription([MarshalAs(UnmanagedType.BStr)]string value);
+            Guid GetNetworkId();
+            int GetDomainType();
+            INlmConnections GetNetworkConnections();
+            void GetTimeCreatedAndConnected(out uint a,out uint b,out uint c,out uint d);
+            [return:MarshalAs(UnmanagedType.VariantBool)] bool IsConnectedToInternet();
+            [return:MarshalAs(UnmanagedType.VariantBool)] bool IsConnected();
+            int GetConnectivity();
+            int GetCategory();
+        }
+        [ComImport,Guid("DCB00006-570F-4A9B-8D69-199FDBA5723B"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface INlmConnections
+        {
+            [return:MarshalAs(UnmanagedType.IUnknown)] object GetEnum();
+            [PreserveSig] int Next(uint count,[MarshalAs(UnmanagedType.Interface)] out INlmConnection connection,out uint fetched);
+        }
+        [ComImport,Guid("DCB00005-570F-4A9B-8D69-199FDBA5723B"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface INlmConnection
+        {
+            INlmNetwork GetNetwork();
+            [return:MarshalAs(UnmanagedType.VariantBool)] bool IsConnectedToInternet();
+            [return:MarshalAs(UnmanagedType.VariantBool)] bool IsConnected();
+            int GetConnectivity();
+            Guid GetConnectionId();
+            Guid GetAdapterId();
+        }
+        private static readonly object nlmGate=new object();
+        private static void ReleaseCom(object value)
+        { if(value!=null && Marshal.IsComObject(value)) try{Marshal.ReleaseComObject(value);}catch{} }
         internal static List<MediaPcInterface> PrivateInterfaces()
         {
-            var result = new List<MediaPcInterface>();
-            try
+            var result=new List<MediaPcInterface>();
+            lock(nlmGate)
             {
-                object manager = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B")));
-                foreach (object network in (System.Collections.IEnumerable)Com(manager,"GetNetworks",1))
+                INlmManager manager=null; INlmNetworks networks=null;
+                try
                 {
-                    if (Convert.ToInt32(Com(network,"GetCategory")) != 1) continue; // NLM_NETWORK_CATEGORY_PRIVATE
-                    string networkId = new Guid(Convert.ToString(Com(network,"GetNetworkId"),CultureInfo.InvariantCulture)).ToString("D");
-                    foreach (object connection in (System.Collections.IEnumerable)Com(network,"GetNetworkConnections"))
+                    manager=(INlmManager)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B")));
+                    networks=manager.GetNetworks(1);
+                    var adapters=NetworkInterface.GetAllNetworkInterfaces();
+                    INlmNetwork network; uint fetched;
+                    int hr;
+                    while ((hr=networks.Next(1,out network,out fetched))==0 && fetched==1)
                     {
-                        Guid adapterId = new Guid(Convert.ToString(Com(connection,"GetAdapterId"),CultureInfo.InvariantCulture));
-                        foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                        try
                         {
-                            Guid g;
-                            if (!Guid.TryParse(nic.Id, out g) || g != adapterId || nic.OperationalStatus != OperationalStatus.Up ||
-                                (nic.NetworkInterfaceType != NetworkInterfaceType.Ethernet && nic.NetworkInterfaceType != NetworkInterfaceType.Wireless80211)) continue;
-                            foreach (UnicastIPAddressInformation a in nic.GetIPProperties().UnicastAddresses)
+                            if(network.GetCategory()!=1)continue;
+                            string networkId=network.GetNetworkId().ToString("D");
+                            INlmConnections connections=null;
+                            try
                             {
-                                if (!MediaPcWire.IsPrivate(a.Address) || !MediaPcWire.SameSubnet(a.Address, a.Address, a.IPv4Mask)) continue;
-                                result.Add(new MediaPcInterface { Adapter=adapterId.ToString("D"), Network=networkId,
-                                    Address=a.Address, Mask=a.IPv4Mask, Name=MediaPcWire.Label(nic.Name,64) });
+                                connections=network.GetNetworkConnections();
+                                INlmConnection connection;
+                                int ch;
+                                while((ch=connections.Next(1,out connection,out fetched))==0 && fetched==1)
+                                {
+                                    try
+                                    {
+                                        Guid adapterId=connection.GetAdapterId();
+                                        foreach(var nic in adapters)
+                                        {
+                                            Guid g;
+                                            if(!Guid.TryParse(nic.Id,out g)||g!=adapterId||nic.OperationalStatus!=OperationalStatus.Up||
+                                                (nic.NetworkInterfaceType!=NetworkInterfaceType.Ethernet&&nic.NetworkInterfaceType!=NetworkInterfaceType.Wireless80211))continue;
+                                            foreach(var a in nic.GetIPProperties().UnicastAddresses)
+                                            {
+                                                if(!MediaPcWire.IsPrivate(a.Address)||!MediaPcWire.SameSubnet(a.Address,a.Address,a.IPv4Mask))continue;
+                                                result.Add(new MediaPcInterface{Adapter=adapterId.ToString("D"),Network=networkId,Address=a.Address,Mask=a.IPv4Mask,Name=MediaPcWire.Label(nic.Name,64)});
+                                            }
+                                        }
+                                    }
+                                    finally{ReleaseCom(connection);}
+                                }
+                                if(ch<0)Marshal.ThrowExceptionForHR(ch);
                             }
+                            finally{ReleaseCom(connections);}
                         }
+                        finally{ReleaseCom(network);}
                     }
+                    if(hr<0)Marshal.ThrowExceptionForHR(hr);
                 }
+                catch{result.Clear();}
+                finally{ReleaseCom(networks);ReleaseCom(manager);}
             }
-            catch { result.Clear(); }
-            return result.GroupBy(x => x.Adapter + "/" + x.Network + "/" + x.Address).Select(x => x.First()).ToList();
-        }
-        private static object Com(object target,string name,params object[] arguments)
-        {
-            return target.GetType().InvokeMember(name,System.Reflection.BindingFlags.InvokeMethod,null,target,arguments,CultureInfo.InvariantCulture);
+            return result.GroupBy(x=>x.Adapter+"/"+x.Network+"/"+x.Address).Select(x=>x.First()).ToList();
         }
         internal bool StillPrivate()
         {
@@ -562,11 +631,12 @@ namespace AppShelf
                     active.Add(socket);
                 }
                 var client=socket;
-                Task.Run(async delegate {
+                var worker = Task.Run(async delegate {
                     try { await Serve(client).ConfigureAwait(false); }
                     catch { /* No remote payload or secret ever reaches logs. */ }
                     finally { lock(gate) active.Remove(client); client.Close(); slots.Release(); }
                 });
+                GC.KeepAlive(worker);
             }
         }
         private async Task Serve(TcpClient socket)

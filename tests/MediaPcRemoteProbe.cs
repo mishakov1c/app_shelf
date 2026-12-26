@@ -162,6 +162,10 @@ namespace AppShelf
                 Check(MediaPcWire.SameSubnet(IPAddress.Parse("192.168.1.10"),IPAddress.Parse("192.168.1.199"),IPAddress.Parse("255.255.255.0")),"private same subnet");
                 Check(!MediaPcWire.SameSubnet(IPAddress.Parse("192.168.1.10"),IPAddress.Parse("192.168.2.1"),IPAddress.Parse("255.255.255.0")),"different subnet rejected");
                 Check(MediaPcWire.Label(" A\u202e\tB\u2066 ",64)=="A B","format/whitespace normalized");
+                foreach(byte[] malformed in new[]{new byte[]{0xff,0xfe,0x7b,0x00,0x7d,0x00},new byte[]{0xef,0xbb,0xbf,0x7b,0x7d},new byte[]{0x7b,0xff,0x7d}}) {
+                    bool rejected=false; try { MediaPcWire.Object(malformed,new string[0],new string[0]); } catch(InvalidDataException){rejected=true;} catch(System.Text.DecoderFallbackException){rejected=true;}
+                    Check(rejected,"strict UTF8 only");
+                }
                 Check(!MediaPcWire.IsUuid("00000000-0000-0000-0000-000000000000"),"nil UUID denied");
                 Check(!MediaPcWire.IsPrivate(IPAddress.Parse("8.8.8.8"))&&!MediaPcWire.IsPrivate(IPAddress.Loopback),"external/loopback production denied");
                 Console.WriteLine("PASS PW010: actual TLS loopback, pinned leaf, encrypted local identity, approval/revoke, leases, replay, stale source and capability checks; synthetic players only.");
