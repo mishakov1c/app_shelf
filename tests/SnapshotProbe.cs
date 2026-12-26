@@ -89,7 +89,123 @@ internal static class SnapshotProbe
     }
     public static int Main()
     {
-        try { Run(); return 0; } catch(Exception e) { Console.Error.WriteLine(e); return 1; }
+        try
+        {
+            string mode=Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR_MODE");
+            if(mode=="export"||mode=="verify")
+                HistoricalNativePair(mode,Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR"));
+            else Run();
+            return 0;
+        }
+        catch(Exception e) { Console.Error.WriteLine(e); return 1; }
+    }
+
+    // Synthetic exact wire interchange with the Android Room implementation.
+    // Only a test profile and mock cloud are used. The SQLite backup is
+    // included solely to resume the exact same writer and pre-existing journal.
+    private static void HistoricalNativePair(string mode,string output)
+    {
+        Check(!String.IsNullOrEmpty(output),"pair output required");
+        dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()); Directory.CreateDirectory(dir);
+        AppProfile.Configure(dir); ConfigStore.UseDataDirectory(dir);
+        root=new Cloud{Child=new Cloud()};
+        string path=Path.Combine(dir,"historical-pair.sqlite");
+        if(mode=="verify")
+        {
+            File.Copy(Path.Combine(output,"fixture.sqlite"),path);
+            foreach(var file in Directory.GetFiles(Path.Combine(output,"resolved"),"*.json"))
+                root.Child.Files.Add(Path.GetFileName(file),File.ReadAllText(file));
+            var db=new SqliteReminderStore(path); var client=new ReminderSyncClient(db,root);
+            Check(db.CanEditInbox(),"returned fixture not in active v3");
+            var before=Read(db);
+            var applied=client.Synchronize();
+            Check(applied.SkippedOccurrences==0&&applied.ConflictCount==0&&applied.PendingCount==0,
+                "Windows did not accept Android historical decisions: partial="+applied.SkippedOccurrences+" conflict="+applied.ConflictCount+" pending="+applied.PendingCount);
+            db=new SqliteReminderStore(path); client=new ReminderSyncClient(db,root);
+            var repeat=client.Synchronize(); var rows=Read(db).Reminders;
+            Check(repeat.SkippedOccurrences==0&&repeat.ConflictCount==0&&repeat.PendingCount==0&&
+                rows.Count==4&&rows.All(r=>String.IsNullOrEmpty(r.ParentId))&&
+                rows.Exists(r=>r.Id=="historical-pair-android-independent"),
+                "Windows repeat/restart resurrected old slot or lost independent Android task");
+            foreach(var existing in before.Reminders)
+                Check(rows.Exists(r=>r.Id==existing.Id&&r.Title==existing.Title&&r.Repeat==existing.Repeat&&
+                    r.DueLocal==existing.DueLocal&&r.ScheduleEpoch==existing.ScheduleEpoch),
+                    "Windows historical decision changed independent schedule");
+            Check(db.ReadSyncConflicts(true).Count==0,"Windows repeated partial details remained");
+            Console.WriteLine("PASS actual Windows SQLite adopted nine Android historical decisions, no repeated partial, no resurrection, independent Android root and original schedules intact");
+            return;
+        }
+        Directory.CreateDirectory(output);
+        var anchor=DateTime.Today.AddDays(3).AddHours(9);
+        var doc=new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem{Id="historical-pair-a",Title="Synthetic book",Repeat="daily",Active=true,
+            ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor)});
+        doc.Reminders.Add(new ReminderItem{Id="historical-pair-b",Title="Synthetic inbox check",Repeat="daily",Active=true,
+            ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor.AddHours(1))});
+        doc.Reminders.Add(new ReminderItem{Id="historical-pair-control",Title="Synthetic independent control",Repeat="once",Active=true,
+            ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor.AddDays(1))});
+        SqliteReminderStore.Create(path,doc);
+        var pc=new SqliteReminderStore(path); var x=new ReminderSyncClient(pc,root);
+        x.ConfirmFirstSync(x.PrepareFirstSync(path+".backup")); x.Synchronize();
+        var peer=Join("historical-pair-peer",false); var y=new ReminderSyncClient(peer,root);
+        x.Synchronize(); y.Synchronize();
+        x.PrepareInboxActivation(); y.Synchronize(); x.MarkInboxReady(); y.MarkInboxReady(); x.ActivateInbox();
+        y.Synchronize(); x.Synchronize();
+        Check(pc.CanEditInbox()&&peer.CanEditInbox(),"historical pair gate");
+        string space=pc.ReadSyncBinding();
+        var records=new List<ReminderSyncEnvelope>(); var accepted=new List<ReminderSyncEnvelope>();
+        for(int i=0;i<10;i++)
+        {
+            string id=i<7?"historical-pair-a":"historical-pair-b";
+            DateTime old=DateTime.Today.AddDays(-12+i).AddHours(i<7?9:10);
+            var closed=TerminalAction(id,old,"skipped");
+            if(i<9)
+            {
+                var open=TerminalAction(id,old,i%2==0?"moved":"snoozed");
+                var rival=RemoteTerminal(open,200+i*10); rival.DeviceId="historical-pair-old";
+                records.Add(rival);
+                if(i==0)
+                {
+                    var alternate=TerminalAction(id,old,"snoozed"); alternate.Effective=ReminderStore.ToValue(old.AddMinutes(75));
+                    var third=RemoteTerminal(alternate,202+i*10); third.DeviceId="historical-pair-third"; records.Add(third);
+                }
+                closed.BaseCounter=(201+i*10).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                closed.BaseDevice="historical-pair-missing";
+            }
+            var winner=RemoteTerminal(closed,205+i*10); winner.DeviceId="historical-pair-accepted";
+            records.Add(winner); accepted.Add(winner);
+        }
+        using(var sql=new ReminderSqlConnection(path,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;"); var journal=new ReminderSqlSyncJournal(sql);
+            foreach(var e in accepted) journal.ApplyRemote(e,delegate {});
+            sql.Exec("COMMIT;");
+        }
+        var localState=pc.LoadSnapshots(space);
+        var peerState=peer.LoadSnapshots(space);
+        var heads=root.Child.Files.ToList().Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).ToList();
+        Check(heads.Count==2,"historical pair requires two data heads");
+        foreach(var pair in heads)
+        {
+            var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+            var updated=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,old.Records.Concat(records).ToList());
+            updated.Version=old.Version; updated.Gate=old.Gate;
+            string raw=updated.Encode(),name=updated.Name(raw);
+            root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);
+            localState.Remove(pair.Key); localState[name]=raw;
+            if(localState["own"]==pair.Key) localState["own"]=name;
+            peerState.Remove(pair.Key); peerState[name]=raw;
+            if(peerState["own"]==pair.Key) peerState["own"]=name;
+        }
+        pc.SaveSnapshots(localState,null); peer.SaveSnapshots(peerState,null);
+        var stage=Path.Combine(output,"unresolved"); Directory.CreateDirectory(stage);
+        foreach(var pair in root.Child.Files) File.WriteAllText(Path.Combine(stage,pair.Key),pair.Value,new System.Text.UTF8Encoding(false));
+        pc.CreateSnapshot(Path.Combine(output,"fixture.sqlite"));
+        var first=x.Synchronize();
+        Check(first.SkippedOccurrences==9&&first.ConflictCount==9&&first.PendingCount==0&&
+            pc.ReadSyncConflicts(true).Count==9&&Read(pc).Reminders.Count==3,
+            "native pair initial historical count: partial="+first.SkippedOccurrences+" conflicts="+first.ConflictCount);
+        Console.WriteLine("PASS Windows synthetic two-head active-v3 export: nine actual ambiguous old slots, one terminal consensus, independent one-off; exact SQLite fixture retained");
     }
     private static void Stress(ReminderSnapshotV2 seed)
     {

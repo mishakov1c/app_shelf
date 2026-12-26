@@ -667,7 +667,7 @@ namespace AppShelf
                 terminalHeads.Add(new TerminalHead(snapshot,terminalKeys,historicalCloud));
             }
             // No-origin old closure is accepted only when every verified current
-            // regular head contains the same terminal intent, and the exact
+            // regular head which retains the slot agrees, and the exact
             // locally accepted envelope is present in that inventory.
             internal bool UnanimousHistoricalTerminal(ReminderSyncEnvelope winner)
             {
@@ -677,7 +677,7 @@ namespace AppShelf
                 foreach(var head in terminalHeads)
                 {
                     List<ReminderSyncEnvelope> rows;
-                    if(!head.Records.TryGetValue(winner.Collection+"\n"+winner.RecordId,out rows)||rows.Count==0) return false;
+                    if(!head.Records.TryGetValue(winner.Collection+"\n"+winner.RecordId,out rows)||rows.Count==0) continue;
                     foreach(var item in rows)
                     {
                         if(item.SchemaVersion!=winner.SchemaVersion||!ReminderSlotAction.Same(action,ReminderSlotAction.Decode(item))) return false;
@@ -820,6 +820,28 @@ namespace AppShelf
                     DateTime anchor,slot;
                     if(PastTerminal(action)&&anchors.TryGetValue(action.Series,out anchor)&&
                         ReminderStore.TryParse(action.Original,out slot)&&slot<anchor) return true;
+                }
+                // The previous fast-filter was one-off-only and disabled
+                // verified historical evidence for recurring pre-anchor slots.
+                // Recheck the exact heads for any past excluded terminal;
+                // the merge still requires accepted identity and actual proof.
+                var rules=new Dictionary<string,List<ReminderSyncSeries>>(StringComparer.Ordinal);
+                foreach(var row in records)
+                {
+                    if(row.Collection!="reminders"||row.Payload==null) continue;
+                    var rule=ReminderSyncPayload.DecodeSeries(row);
+                    List<ReminderSyncSeries> group;
+                    if(!rules.TryGetValue(row.RecordId,out group)) rules.Add(row.RecordId,group=new List<ReminderSyncSeries>());
+                    group.Add(rule);
+                }
+                foreach(var row in records)
+                {
+                    if(row.Collection!="reminder_occurrences") continue;
+                    var action=ReminderSlotAction.Decode(row);
+                    List<ReminderSyncSeries> group; DateTime original;
+                    if(!PastTerminal(action)||!rules.TryGetValue(action.Series,out group)||!ReminderStore.TryParse(action.Original,out original)) continue;
+                    if(group.Exists(rule=>!rule.IsInbox&&rule.ScheduleEpoch==action.ScheduleEpoch&&
+                        !ReminderSlotAction.Scheduled(rule.ToLocalCandidate(),original))) return true;
                 }
                 historicalCloud=false;
                 return false;
