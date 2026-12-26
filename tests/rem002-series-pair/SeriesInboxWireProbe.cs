@@ -146,6 +146,7 @@ internal static class InboxGoldenProbe
     }
     private static void GuardAmbiguousSeries(string databasePath,SqliteReminderStore local,string id) {
         using(var db=new ReminderSqlConnection(databasePath,1)) {
+            db.Exec("BEGIN;");
             var journal=new ReminderSqlSyncJournal(db);
             var previous=journal.Current("reminders",id);
             var old=ReminderSyncPayload.DecodeSeries(previous);
@@ -173,6 +174,7 @@ internal static class InboxGoldenProbe
             }
             Check(!accepts(clean,new List<ReminderSyncEnvelope>{previous}),"pending root edit bypassed verified cancellation protection");
             Console.WriteLine("PASS exact receiver fail-closed local-only/restore, mismatched child epoch, pending root and unverified active gate");
+            db.Exec("ROLLBACK;");
         }
     }
     private static void SeriesInboxSimulation(SqliteReminderStore a,SqliteReminderStore b,ReminderSyncClient x,ReminderSyncClient y,Cloud root,string dir) {
