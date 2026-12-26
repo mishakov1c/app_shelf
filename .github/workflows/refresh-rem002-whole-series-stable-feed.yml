@@ -1,0 +1,73 @@
+name: Refresh verified AppShelf REM-002 stable paired feed and prove updater
+on:
+  push:
+    branches: [release/rem002-whole-series-stable-feed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify-and-refresh:
+    if: >-
+      ${{ github.event.head_commit.message == 'refresh-paired-stable-feed: AppShelf 2.43.0' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify exact candidate, pair, private gates and both public releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '2.43.0'
+          $sha = 'f2911e35b05f767026da3eb8ba106ca51f11d4a3'
+          $peer = 'mishakov1c/PocketHub'
+          $peerTag = 'v1.5.0'
+          $peerSha = 'b108d854fbd19bd72b0cc359f2c621b8836c6cc9'
+          foreach ($gate in @(@{id='51897445108';sha=$sha},@{id='51897583091';sha='d0b9932eaf18c70a7d7ccc106357067bd12ca37d'},@{id='51902350045';sha='42a78f60b0bdf551e6423fba6548397712f7056a'})) {
+            $r = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($gate.id)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $r.head_sha -ne $gate.sha -or $r.status -ne 'completed' -or $r.conclusion -ne 'success') { throw 'Exact Windows or native pair gate not green.' }
+          }
+          $peerRun = gh api "repos/$peer/actions/runs/51901302091" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $peerRun.head_sha -ne '010f80003a559b91cdabbf33bc252fa9065239f0' -or $peerRun.conclusion -ne 'success') { throw 'Exact signed peer gate not green.' }
+          $as = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $as.tag_name -ne $tag -or $as.target_commitish -ne $sha -or $as.draft -or $as.prerelease) { throw 'AppShelf public release identity mismatch.' }
+          $asset = @($as.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($asset.Count -ne 1 -or $asset[0].digest -ne 'sha256:8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -or $asset[0].size -ne 2705408 -or $asset[0].state -ne 'uploaded') { throw 'AppShelf public EXE identity mismatch.' }
+          $ref = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $ref -ne $sha) { throw 'AppShelf tag mismatch.' }
+          $stable = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $stable -ne '2.43.0') { throw 'AppShelf latest stable is not the approved release.' }
+          $ph = gh api "repos/$peer/releases/tags/$peerTag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $ph.draft -or $ph.prerelease -or $ph.tag_name -ne $peerTag -or $ph.target_commitish -ne $peerSha) { throw 'PocketHub public stable differs.' }
+          $apk = @($ph.assets | Where-Object name -eq 'PocketHub-1.5.0.apk')
+          if ($apk.Count -ne 1 -or $apk[0].size -ne 15739035 -or $apk[0].digest -ne 'sha256:15bad3190ea1629b79b7e0f4555493ca96411305cdb11d911912343a8917ef8b' -or $apk[0].state -ne 'uploaded') { throw 'PocketHub signed asset identity mismatch.' }
+          $peerRef = gh api "repos/$peer/git/ref/tags/$peerTag" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $peerRef -ne $peerSha) { throw 'PocketHub tag mismatch.' }
+          $peerStable = gh api "repos/$peer/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $peerStable -ne 'v1.5.0') { throw 'PocketHub latest stable is not the approved release.' }
+          Write-Host "PASS exact both public tags, asset digests and stable channels."
+          python scripts/publish_update_feed.py --expected-tag $tag
+          if ($LASTEXITCODE -ne 0) { throw 'Official update manifest refresh failed.' }
+      - name: Verify actual published prior stable, accepted beta and new stable built-in updaters
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('rem002-stable-updater-' + [Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          foreach ($prior in @(
+            @{Version='2.42.0';Hash='282ce8c48c3458a53dbd694c12e639077c2198f630aa59180f67bd1b17824609'},
+            @{Version='2.43.0-beta.3';Hash='c5c9c9eee066d07288d4ca0a4bcfa05501423d5575f9010950db09404b8b68c2'},
+            @{Version='2.43.0';Hash='8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075'})) {
+            $binary = Join-Path $root ($prior.Version + '.exe')
+            Invoke-WebRequest -Uri ('https://github.com/mishakov1c/app_shelf/releases/download/' + $prior.Version + '/AppShelf.exe') -TimeoutSec 45 -OutFile $binary
+            & $powershell -NoProfile -STA -File tests\PublishedRem002StableUpdater.ps1 -Binary $binary -ExpectedInstalled $prior.Version -ExpectedBinaryHash $prior.Hash -ExpectedStableHash '8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -ExpectedStableVersion '2.43.0' -Profile (Join-Path $root ($prior.Version + '-profile'))
+            if ($LASTEXITCODE -ne 0) { throw "Actual $($prior.Version) updater verification failed." }
+          }
