@@ -179,13 +179,18 @@ internal static class InboxGoldenProbe
     }
     private static void CapturePair(Cloud cloud,string stage) {
         string root=Environment.GetEnvironmentVariable("SERIES_INBOX_PAIR");
-        if(String.IsNullOrEmpty(root)) return;
+        if(String.IsNullOrEmpty(root)||cloud==null) return;
         string folder=Path.Combine(root,stage);Directory.CreateDirectory(folder);
         foreach(var kv in cloud.Files.Concat(cloud.Child.Files)) {
             Check(Path.GetFileName(kv.Key)==kv.Key,"invalid file name");
             File.WriteAllText(Path.Combine(folder,kv.Key),kv.Value,new UTF8Encoding(false));
         }
         Check(File.Exists(Path.Combine(folder,ReminderSyncSpace.ObjectName))&&Directory.GetFiles(folder,"ph2-*.json").Length>0,"pair stage lacks native marker/heads");
+        string space=ReminderSyncSpace.Decode(cloud.Files[ReminderSyncSpace.ObjectName]).SpaceId;
+        var roots=new HashSet<string>(cloud.Child.Files.Where(kv=>kv.Key.StartsWith("ph2-",StringComparison.Ordinal)).
+            SelectMany(kv=>ReminderSnapshotV2.Decode(space,kv.Key,kv.Value).Records).
+            Where(row=>row.Collection=="reminders"&&row.Payload!=null).Select(row=>row.RecordId),StringComparer.Ordinal);
+        Check(roots.SetEquals(new[]{"series-inbox-pair","series-inbox-control"}),"pair fixture must have exactly two synthetic roots: "+String.Join(",",roots));
         Console.WriteLine("PASS native SQLite snapshot stage "+stage);
     }
     private static void SeriesInboxSimulation(SqliteReminderStore a,SqliteReminderStore b,ReminderSyncClient x,ReminderSyncClient y,string dir,Cloud root) {
@@ -200,12 +205,16 @@ internal static class InboxGoldenProbe
         series=next;
         var moved=MainWindow.DetachFutureSlot(series,day.AddDays(1).AddHours(10),"reschedule",day.AddDays(1).AddHours(14),out next);
         Check(moved!=null&&next!=null,"synthetic inbox series moved setup");
-        moved.Snoozed=false;moved.MovedByUser=true;series=next;
+        moved.Snoozed=true;moved.MovedByUser=true;series=next;
+        Check(ReminderSlotAction.Project(moved,series,day.AddDays(1).AddHours(10)).State=="moved"&&
+            ReminderSlotAction.Project(snoozed,series,day.AddHours(10)).State=="snoozed","actual distinct native slot-state fixture");
         var doc=Read(a);doc.Version=2;doc.Reminders.AddRange(new[]{series,snoozed,moved,
             new ReminderItem{Id=controlId,Title=title,Repeat="once",Active=true,ExplicitlyActive=true,
             DueLocal=ReminderStore.ToValue(day.AddDays(20).AddHours(9))}});
         a.Save(doc);x.Synchronize();y.Synchronize();
-        var peerBefore=Read(b);Check(peerBefore.Reminders.Count(r=>r.ParentId==id)==2,"peer did not materialize old moved/snoozed children");
+        var peerBefore=Read(b);Check(peerBefore.Reminders.Count(r=>r.ParentId==id)==2&&
+            peerBefore.Reminders.Single(r=>r.Id==moved.Id).MovedByUser&&!peerBefore.Reminders.Single(r=>r.Id==snoozed.Id).MovedByUser,
+            "peer did not materialize distinct old moved/snoozed children");
         GuardAmbiguousSeries(Path.Combine(dir,"b.sqlite"),b,id);
         CapturePair(root,"scheduled");
         // B edits an old moved occurrence offline. A sees only its prior
@@ -271,24 +280,29 @@ internal static class InboxGoldenProbe
         views.Observe("new-author",new ReminderSyncEnvelope{Collection="reminders",RecordId="unrelated",DeviceId="old-author",Counter=99,SchemaVersion=2,Payload=prior.Payload});
         Check(!views.CausallyReplacesSchedule(prior,incoming),"unrelated Lamport observation accepted as causal proof");
         views.Observe("new-author",prior);
+        views.Observe("z-author",prior);
+        Check(!views.CausallyReplacesSchedule(prior,make("z-author",10)),
+            "observed equal numeric Lamport counter tie incorrectly accepted");
         Check(views.CausallyReplacesSchedule(prior,incoming)&&
             views.CausallyReplacesSchedule(prior,make("old-author",11))&&
             !views.CausallyReplacesSchedule(prior,make("old-author",9)),"exact same-series schedule proof failed");
         Console.WriteLine("PASS Inbox schedule cancellation requires strictly newer causal same-series schedule stamp");
     }
 
-    private static void MissedIntermediateSimulation(string basePath,bool ordinarySameEpoch) {
+    private static void MissedIntermediateSimulation(string basePath,bool ordinarySameEpoch,bool legacy=false) {
         string dir=Path.Combine(basePath,"missed-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);ConfigStore.UseDataDirectory(dir);
         var root=new Cloud{Child=new Cloud()};var a=Join(dir,"a",root,false);var b=Join(dir,"b",root,false);
         var x=new ReminderSyncClient(a,root);var y=new ReminderSyncClient(b,root);
         x.Synchronize();y.Synchronize();x.PrepareInboxActivation();y.Synchronize();x.MarkInboxReady();y.MarkInboxReady();
         x.ActivateInbox();y.Synchronize();x.Synchronize();
-        const string id="missed-series",oldEpoch="00000000-0000-4000-8000-000000000051",inboxEpoch="00000000-0000-4000-8000-000000000052",newEpoch="00000000-0000-4000-8000-000000000053";
+        const string id="missed-series",inboxEpoch="00000000-0000-4000-8000-000000000052",newEpoch="00000000-0000-4000-8000-000000000053";
+        string oldEpoch=legacy?null:"00000000-0000-4000-8000-000000000051";
         var day=new DateTime(2035,2,8);var recurring=SyntheticSeries(id,"Missed Inbox",day.AddHours(10),oldEpoch);
         ReminderItem next;
         var child=MainWindow.DetachFutureSlot(recurring,day.AddDays(1).AddHours(10),"reschedule",day.AddDays(1).AddHours(14),out next);
         Check(child!=null&&next!=null,"missed intermediate test child fixture");
-        child.Snoozed=false;child.MovedByUser=true;
+        child.Snoozed=true;child.MovedByUser=true;
+        Check(ReminderSlotAction.Project(child,next,day.AddDays(1).AddHours(10)).State=="moved","missed intermediate actual moved state");
         var doc=Read(a);doc.Version=2;doc.Reminders.AddRange(new[]{next,child});a.Save(doc);x.Synchronize();y.Synchronize();
         doc=Read(b);doc.Reminders.Single(r=>r.Id==child.Id).DueLocal=ReminderStore.ToValue(day.AddDays(1).AddHours(15));b.Save(doc);
         Check(b.ReadPendingChanges(Int32.MaxValue).Any(r=>r.RecordId==child.Id),"missed stage old occurrence queued");
@@ -322,7 +336,7 @@ internal static class InboxGoldenProbe
         Check(once.Repeat=="once"&&once.ScheduleEpoch==newEpoch&&once.DueLocal==due&&!once.PendingAlert&&
             !checkedPeer.Reminders.Any(r=>r.ParentId==id)&&b.ReadPendingChanges(Int32.MaxValue).Count==0,
             "missed intermediate Inbox peer did not converge to fresh once");
-        Console.WriteLine("PASS peer offline across both type transitions (never saw Inbox head) converged to fresh same-ID one-off; stale old occurrence cancelled");
+        Console.WriteLine("PASS peer offline across both type transitions (never saw Inbox head) converged to fresh same-ID one-off; stale old occurrence cancelled; legacy old generation="+legacy);
     }
 
     private static void CompetingInboxConversion(string basePath) {
@@ -376,7 +390,7 @@ internal static class InboxGoldenProbe
         Check(a.ReadPendingChanges(Int32.MaxValue).Count==0&&
             Read(b).Reminders.Single(r=>r.Id==rid).Title=="Stale active listing","fresh gated retry did not converge");
         Console.WriteLine("PASS active gated stale listing holds queue and frozen bytes until verified inventory");
-        SeriesInboxSimulation(a,b,x,y,dir,root);
+        SeriesInboxSimulation(a,b,x,y,dir,null);
         foreach(var label in new[]{"a","b"}) {
             var reopened=new SqliteReminderStore(Path.Combine(dir,label+".sqlite"));
             var rows=Read(reopened).Reminders;
@@ -395,6 +409,16 @@ internal static class InboxGoldenProbe
         Check(Read(a).Reminders.Single(r=>r.Id==rid).Title=="Queued local rename","late v2 changed local state");
         Check(!a.CanEditInbox(),"late v2 must persist blocker");
         Console.WriteLine("PASS actual two-peer gate -> Inbox exchange -> stale v2 blocks before mutation/ack, local queue intact");
+    }
+    private static void DedicatedPairSimulation(string basePath) {
+        string dir=Path.Combine(basePath,"dedicated-pair-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);ConfigStore.UseDataDirectory(dir);
+        var root=new Cloud{Child=new Cloud()};var a=Join(dir,"a",root,false);var b=Join(dir,"b",root,false);
+        var x=new ReminderSyncClient(a,root);var y=new ReminderSyncClient(b,root);
+        x.Synchronize();y.Synchronize();x.PrepareInboxActivation();y.Synchronize();x.MarkInboxReady();y.MarkInboxReady();
+        x.ActivateInbox();y.Synchronize();x.Synchronize();
+        Check(Read(a).Reminders.Count==0&&Read(b).Reminders.Count==0,"dedicated pair should start empty");
+        SeriesInboxSimulation(a,b,x,y,dir,root);
+        Check(Read(a).Reminders.Count==2&&Read(b).Reminders.Count==2,"dedicated pair count mismatch");
     }
     private static Cloud LoadStage(string stage) {
         string path=Environment.GetEnvironmentVariable("SERIES_INBOX_PAIR");
@@ -468,7 +492,7 @@ internal static class InboxGoldenProbe
         if(args.Length<2)throw new ArgumentException("fixtures, isolated output, optional --simulation");
         ConfigStore.UseDataDirectory(Path.Combine(args[1],"golden-profile"));
         Golden(args[0]);SeriesInboxCausalityProof();
-        if(args.Length>2&&args[2]=="--simulation"){Simulation(args[1]);CompetingInboxConversion(args[1]);MissedIntermediateSimulation(args[1],false);MissedIntermediateSimulation(args[1],true);}
+        if(args.Length>2&&args[2]=="--simulation"){Simulation(args[1]);CompetingInboxConversion(args[1]);MissedIntermediateSimulation(args[1],false);MissedIntermediateSimulation(args[1],true);MissedIntermediateSimulation(args[1],false,true);DedicatedPairSimulation(args[1]);}
         if(args.Length>2&&args[2]=="--verify-pair")VerifyAndroidReply(args[1]);return 0;
     }
 }
