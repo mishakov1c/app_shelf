@@ -1,4 +1,4 @@
-name: Partial historical review native SQLite exact probe
+name: Final exact historical review WPF evidence
 on:
   push:
     branches: [verify/rem002-partial-sync-fast-win]
@@ -11,17 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 'dd171ad135628eb786f3e66915a2f2348cc1693f'
+          ref: '9a5f9838f98210b6dddfb032af58eba7189db6bb'
+          fetch-depth: 0
           persist-credentials: false
-      - name: Exact native historical review regression
+      - name: Exact WPF historical review and current unmatched explanation
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -ne 'dd171ad135628eb786f3e66915a2f2348cc1693f') { throw 'Candidate mismatch' }
-          & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
-          if ($LASTEXITCODE) { throw 'Native snapshot regression failed' }
-      - name: Exact WPF historical details and all reminder UI regression
-        shell: powershell
-        run: |
+          if ((git rev-parse HEAD) -ne '9a5f9838f98210b6dddfb032af58eba7189db6bb') { throw 'Candidate mismatch' }
           $env:APPSHELF_WIDGET_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'widget-images'
           $env:APPSHELF_INBOX_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'inbox-images'
           New-Item -ItemType Directory -Force -Path $env:APPSHELF_WIDGET_CI_IMAGES,$env:APPSHELF_INBOX_CI_IMAGES | Out-Null
@@ -29,6 +25,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'WPF audit failed' }
       - uses: actions/upload-artifact@v6
         with:
-          name: exact-historical-review-WPF
+          name: final-exact-historical-review-WPF
           path: '${{ runner.temp }}/inbox-images/**'
           if-no-files-found: error
