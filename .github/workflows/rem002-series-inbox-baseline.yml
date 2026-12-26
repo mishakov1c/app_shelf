@@ -1,0 +1,23 @@
+name: REM-002 series Inbox regression baseline
+on:
+  push:
+    branches: [verify/rem002-series-inbox-baseline-20261226]
+    paths: ['.github/workflows/rem002-series-inbox-baseline.yml']
+permissions:
+  contents: read
+jobs:
+  native-regression:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: '4443c6b488439abdd2e64ccb494043e1b7ce2ea7'
+          persist-credentials: false
+      - name: Run exact initial candidate two-peer SQLite regression
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git rev-parse HEAD) -ne '4443c6b488439abdd2e64ccb494043e1b7ce2ea7') { throw 'wrong exact source' }
+          & powershell.exe -NoProfile -STA -File tests/rem002-golden/InboxGoldenProbe.ps1 -Repo $pwd.Path -Simulation
+          if($LASTEXITCODE -ne 0){throw 'candidate native regression failed'}
