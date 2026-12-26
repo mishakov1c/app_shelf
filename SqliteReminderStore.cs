@@ -884,6 +884,19 @@ namespace AppShelf
                 long n;
                 return known.TryGetValue(Tuple.Create(writer,id,Author(stamp)),out n)&&n>=Counter(stamp);
             }
+            // A whole-series Inbox transition supersedes the old schedule
+            // only when its schedule-field author saw that exact series
+            // revision (not merely a larger general Lamport counter).
+            internal bool CausallyReplacesSchedule(ReminderSyncEnvelope previous,ReminderSyncEnvelope next)
+            {
+                if(previous==null||next==null||previous.Payload==null||next.Payload==null||
+                    previous.Collection!="reminders"||next.Collection!="reminders"||previous.RecordId!=next.RecordId) return false;
+                var oldRule=ReminderSyncPayload.DecodeSeries(previous);
+                var newRule=ReminderSyncPayload.DecodeSeries(next);
+                string old=Revisions(previous,oldRule)[1], fresh=Revisions(next,newRule)[1];
+                return Compare(fresh,old)>0&&(Author(fresh)==Author(old)||Knows(Author(fresh),previous.RecordId,old));
+            }
+
             internal int Competing(string writer,ReminderSyncEnvelope local,ReminderSyncEnvelope peer,string[] origin)
             {
                 if(local==null || local.Payload==null || peer==null || peer.Payload==null) return 0;
@@ -6208,6 +6221,34 @@ namespace AppShelf
             return actual;
         }
 
+        // The confirmed scheduled-to-Inbox kind transition is not an ordinary
+        // schedule edit. Its fresh generation explicitly retires every old
+        // recurrence projection. Accept this only from verified active-v3
+        // snapshot evidence, after the existing competing-root check; do not
+        // infer cancellation from a counter, a same-epoch payload, or a
+        // child whose ownership/restore state needs human review.
+        private static bool CanAdoptExplicitSeriesInbox(ReminderDocument document,ReminderSqlSyncJournal journal,
+            ReminderSyncEnvelope previous,ReminderSyncEnvelope next,ReminderFieldMerge.Views views)
+        {
+            if(views==null||previous==null||previous.Payload==null||next==null||next.Payload==null||
+                next.SchemaVersion!=2||!journal.UsesSnapshots()||
+                journal.FindConflict(next.RecordId)!=null||journal.FindSeriesConflict(next.RecordId)!=null) return false;
+            var oldRule=ReminderSyncPayload.DecodeSeries(previous).ToLocalCandidate();
+            var newRule=ReminderSyncPayload.DecodeSeries(next).ToLocalCandidate();
+            if(ReminderStore.IsInbox(oldRule)||oldRule.Repeat=="once"||!ReminderStore.IsInbox(newRule)||
+                newRule.ScheduleEpoch==oldRule.ScheduleEpoch||!views.CausallyReplacesSchedule(previous,next)) return false;
+            var root=document.Reminders.Find(row=>row.Id==next.RecordId&&String.IsNullOrEmpty(row.ParentId));
+            if(root==null||root.SyncLocalOnly||root.AwaitingRestoreCheck||root.ExplicitlyActive==false||
+                !ReminderStore.IsValid(root)||!SameWireSchedule(root,oldRule)) return false;
+            foreach(var row in document.Reminders)
+            {
+                if(row.ParentId!=root.Id) continue;
+                if(row.ScheduleEpoch!=oldRule.ScheduleEpoch||row.SyncLocalOnly||row.AwaitingRestoreCheck||
+                    journal.FindConflict(row.Id)!=null||journal.FindSeriesConflict(row.Id)!=null) return false;
+            }
+            return true;
+        }
+
         internal ReminderSyncApplyResult ApplyRemoteSeries(IEnumerable<ReminderSyncEnvelope> records,string spaceId,
             ReminderFieldMerge.Views views=null)
         {
@@ -6271,6 +6312,7 @@ namespace AppShelf
                     bool changed=false;
                     bool safeReplan=CanReplanClosedRoot(db,current,journal,local,entry,fullPending,views,groups);
                     bool reviewedCompatible=CanAdoptWithoutLosingOccurrences(current,journal,local,entry,groups,fullPending,views);
+                    bool cancelledSeries=CanAdoptExplicitSeriesInbox(current,journal,local,entry,views);
                     try
                     {
                         if(entry.Payload==null&&before.ContainsKey(entry.RecordId))
@@ -6288,12 +6330,12 @@ namespace AppShelf
                         }
                         if(derived)
                         {
-                            changed=reviewedCompatible?ApplySeriesForced(current,entry,journal,result):MergeRemoteSeries(current,entry,result,false,safeReplan);
+                            changed=reviewedCompatible||cancelledSeries?ApplySeriesForced(current,entry,journal,result):MergeRemoteSeries(current,entry,result,false,safeReplan);
                             journal.RecordLocal(entry.Collection,entry.RecordId,entry.Payload);
                             if(changed) result.Applied++;
                         }
                         else if(journal.ApplyRemote(entry,delegate {
-                            changed=reviewedCompatible?ApplySeriesForced(current,entry,journal,result):MergeRemoteSeries(current,entry,result,views!=null,safeReplan);
+                            changed=reviewedCompatible||cancelledSeries?ApplySeriesForced(current,entry,journal,result):MergeRemoteSeries(current,entry,result,views!=null,safeReplan);
                         })) { if(changed) result.Applied++; }
                         if(changed&&local!=null&&local.Payload!=null&&entry.Payload!=null)
                         {

@@ -168,6 +168,9 @@ internal static class InboxGoldenProbe
         x.Synchronize();y.Synchronize();x.Synchronize();y.Synchronize();
         foreach(var store in new[]{a,b}) {
             var current=Read(store);var inbox=current.Reminders.Single(r=>r.Id==id);
+            Console.WriteLine("Series Inbox peer kind={0} repeat={1} epoch={2}; children={3} queued={4} conflicts={5}",inbox.Kind,inbox.Repeat,inbox.ScheduleEpoch,
+                current.Reminders.Count(r=>r.ParentId==id),store.ReadPendingChanges(Int32.MaxValue).Count,
+                String.Join(",",store.ReadSyncConflicts().Select(r=>r.Kind+":"+r.SeriesId)));
             Check(ReminderStore.IsInbox(inbox)&&inbox.Title==title&&inbox.Repeat=="once"&&inbox.DueLocal==null&&
                 !inbox.Active&&!inbox.PendingAlert&&inbox.ScheduleEpoch==inboxEpoch&&!current.Reminders.Any(r=>r.ParentId==id)&&
                 current.Reminders.Single(r=>r.Id==controlId).Title==title&&store.ReadPendingChanges(Int32.MaxValue).Count==0,
@@ -187,6 +190,51 @@ internal static class InboxGoldenProbe
                 "schedule back reanimated old epoch or failed to converge");
         }
         Console.WriteLine("PASS active-v3 recurring series to Inbox: atomically retired moved/snoozed children, offline old occurrence queue replay, same-title control, schedule back one-off and repeat sync");
+    }
+
+    private static void SeriesInboxCausalityProof() {
+        string oldEpoch="00000000-0000-4000-8000-000000000031",nextEpoch="00000000-0000-4000-8000-000000000032";
+        var oldRule=ReminderSyncSeries.Project(SyntheticSeries("causal-root","Synthetic",new DateTime(2035,2,8,10,0,0),oldEpoch));
+        var target=ReminderSyncSeries.Project(new ReminderItem{Id=oldRule.Id,Title=oldRule.Title,Kind="inbox",ScheduleEpoch=nextEpoch,
+            InboxRank="1024",Repeat="once",Active=false,ExplicitlyActive=true,TaskCompleted=false});
+        var prior=new ReminderSyncEnvelope{Collection="reminders",RecordId=oldRule.Id,DeviceId="old-author",Counter=10,SchemaVersion=2,Payload=oldRule.Encode()};
+        Func<string,long,ReminderSyncEnvelope> make=delegate(string author,long counter) {
+            var row=new ReminderSyncEnvelope{Collection="reminders",RecordId=oldRule.Id,DeviceId=author,Counter=counter,SchemaVersion=2};
+            var stamp=ReminderFieldMerge.Revision(row);target.RankRevision=stamp;target.FieldRevisions=stamp+";"+stamp+";"+stamp;
+            row.Payload=target.Encode();return row;
+        };
+        var incoming=make("new-author",11);
+        var views=new ReminderFieldMerge.Views();
+        Check(!views.CausallyReplacesSchedule(prior,incoming),"unobserved cross-author schedule transition accepted");
+        views.Observe("new-author",new ReminderSyncEnvelope{Collection="reminders",RecordId="unrelated",DeviceId="old-author",Counter=99,SchemaVersion=2,Payload=prior.Payload});
+        Check(!views.CausallyReplacesSchedule(prior,incoming),"unrelated Lamport observation accepted as causal proof");
+        views.Observe("new-author",prior);
+        Check(views.CausallyReplacesSchedule(prior,incoming)&&
+            views.CausallyReplacesSchedule(prior,make("old-author",11))&&
+            !views.CausallyReplacesSchedule(prior,make("old-author",9)),"exact same-series schedule proof failed");
+        Console.WriteLine("PASS Inbox schedule cancellation requires strictly newer causal same-series schedule stamp");
+    }
+
+    private static void CompetingInboxConversion(string basePath) {
+        string dir=Path.Combine(basePath,"competing-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);ConfigStore.UseDataDirectory(dir);
+        var root=new Cloud{Child=new Cloud()};var a=Join(dir,"a",root,false);var b=Join(dir,"b",root,false);
+        var x=new ReminderSyncClient(a,root);var y=new ReminderSyncClient(b,root);
+        x.Synchronize();y.Synchronize();x.PrepareInboxActivation();y.Synchronize();x.MarkInboxReady();y.MarkInboxReady();
+        x.ActivateInbox();y.Synchronize();x.Synchronize();
+        string id="competing-series",oldEpoch="00000000-0000-4000-8000-000000000041",
+            newEpoch="00000000-0000-4000-8000-000000000042";
+        var doc=Read(a);doc.Version=2;doc.Reminders.Add(SyntheticSeries(id,"Competing",new DateTime(2035,2,8,10,0,0),oldEpoch));
+        a.Save(doc);x.Synchronize();y.Synchronize();
+        doc=Read(b);var peer=doc.Reminders.Single(r=>r.Id==id);peer.Repeat="weekly";
+        b.Save(doc);
+        doc=Read(a);var original=doc.Reminders.Single(r=>r.Id==id);
+        doc.Reminders[doc.Reminders.IndexOf(original)]=new ReminderItem{Id=id,Title=original.Title,Kind="inbox",ScheduleEpoch=newEpoch,
+            InboxRank="1024",Repeat="once",ExplicitlyActive=true,Active=false,TaskCompleted=false};
+        a.Save(doc);x.Synchronize();var refused=y.Synchronize();
+        Check(refused.ConflictCount>0&&b.ReadSyncConflicts().Any(r=>r.SeriesId==id)&&
+            Read(b).Reminders.Single(r=>r.Id==id).Repeat=="weekly"&&b.ReadPendingChanges(Int32.MaxValue).Any(r=>r.RecordId==id),
+            "genuine competing root schedule was silently discarded on Inbox conversion");
+        Console.WriteLine("PASS genuine competing root schedule vs Inbox is retained as explicit conflict");
     }
 
     private static void Simulation(string basePath) {
@@ -235,6 +283,7 @@ internal static class InboxGoldenProbe
     public static int Main(string[] args) {
         if(args.Length<2)throw new ArgumentException("fixtures, isolated output, optional --simulation");
         ConfigStore.UseDataDirectory(Path.Combine(args[1],"golden-profile"));
-        Golden(args[0]);if(args.Length>2&&args[2]=="--simulation")Simulation(args[1]);return 0;
+        Golden(args[0]);SeriesInboxCausalityProof();
+        if(args.Length>2&&args[2]=="--simulation"){Simulation(args[1]);CompetingInboxConversion(args[1]);}return 0;
     }
 }
