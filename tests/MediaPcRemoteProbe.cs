@@ -109,7 +109,7 @@ namespace AppShelf
             try
             {
                 var fake=new Fake();
-                using(var music=new MusicController(dispatcher,delegate{}))
+                using(var music=new MusicController(dispatcher,delegate{Check(dispatcher.CheckAccess(),"music change always on Dispatcher");}))
                 using(var store=new MediaPcStore(path))
                 {
                     music.Start(t=>Task.FromResult<IMusicManager>(fake));Pump();
@@ -187,6 +187,21 @@ namespace AppShelf
                         secret=replacement;
                         privateNetwork=false; Thread.Sleep(1500);Check(!server.Running,"network profile loss closes listener");
                     }
+                    // Local desktop controls must behave normally without
+                    // a captured SynchronizationContext.
+                    var savedContext=SynchronizationContext.Current;
+                    try
+                    {
+                        SynchronizationContext.SetSynchronizationContext(null);
+                        fake.Hold=new TaskCompletionSource<bool>();
+                        int sent=fake.Sends;music.Send(MusicCommand.Next);
+                        Check(music.Busy&&fake.Sends==sent+1,"local Send starts without context");
+                        var hold=fake.Hold;Task.Run(delegate{hold.SetResult(true);}).Wait();
+                        for(int i=0;i<30&&music.Busy;i++)Pump();
+                        fake.Hold=null;
+                        Check(!music.Busy&&!music.Failed,"local completion dispatched without context");
+                    }
+                    finally {SynchronizationContext.SetSynchronizationContext(savedContext);}
                     string encrypted=File.ReadAllText(path,MediaPcWire.Utf8);
                     Check(!encrypted.Contains(secret)&&!encrypted.Contains(second)&&!encrypted.Contains("Synthetic phone"),"DPAPI opaque storage");
                 }

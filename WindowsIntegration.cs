@@ -802,15 +802,26 @@ namespace AppShelf
             try
             {
                 using (var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, external))
-                    accepted = await target.SendAsync(command, Playback, linked.Token);
+                    accepted = await target.SendAsync(command, Playback, linked.Token).ConfigureAwait(false);
             }
             catch (Exception) { accepted = false; }
-            if (sessionToken.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return "stale";
-            Busy = false;
-            Failed = !accepted;
-            // Response is an observed GSMTC acceptance, never inferred state.
-            ReadPlayback();
-            return accepted ? "accepted" : "failed";
+            // WPF SynchronizationContext can be absent at startup or in a
+            // source harness. Always marshal completion explicitly, just as
+            // the old local Send path did, even if the caller sees a timeout.
+            Func<string> complete = delegate
+            {
+                if (stopped || sessionToken.IsCancellationRequested || !Object.ReferenceEquals(session,target) ||
+                    attachedVersion != Volatile.Read(ref currentVersion)) return "stale";
+                Busy = false;
+                Failed = !accepted;
+                // Response is an observed GSMTC acceptance, never inferred state.
+                ReadPlayback();
+                return accepted ? "accepted" : "failed";
+            };
+            if (dispatcher.HasShutdownStarted) return "stale";
+            if (dispatcher.CheckAccess()) return complete();
+            try { return await dispatcher.InvokeAsync(complete).Task.ConfigureAwait(false); }
+            catch (Exception) { return "stale"; }
         }
 
         internal MediaPcState MediaPcSnapshot()
