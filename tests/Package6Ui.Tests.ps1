@@ -1018,7 +1018,11 @@ public static class Package6Tests
             Click(approve);var list=CloudTag<ListBox>(dialog,"MediaPcPhones");
             Assert(list.Items.Count==1,"PW010 approved phone shown");
             list.SelectedIndex=0;var revoke=CloudTag<Button>(dialog,"MediaPcRevoke");revoke.BringIntoView();Drain();
-            Assert(revoke.IsEnabled,"PW010 revoke visible");CaptureMediaPc(dialog,"pw010-paired-revoke");
+            Assert(revoke.IsEnabled,"PW010 revoke visible");
+            list.UpdateLayout(); var phoneRow=list.ItemContainerGenerator.ContainerFromIndex(0);
+            var phoneLabel=phoneRow==null?null:Visual<TextBlock>(phoneRow);
+            Assert(phoneLabel!=null && phoneLabel.IsVisible && phoneLabel.Text==((MediaPcDevice)list.Items[0]).Name && !String.IsNullOrWhiteSpace(phoneLabel.Text),"PW010 paired phone name rendered for identification and revoke");
+            CaptureMediaPc(dialog,"pw010-paired-revoke");
             Click(revoke);Assert(list.Items.Count==0,"PW010 explicit revoke removed phone");
             Click(CloudTag<Button>(dialog,"MediaPcDisable"));
             Assert(!pair.IsEnabled,"PW010 explicitly disabled access");

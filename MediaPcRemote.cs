@@ -169,7 +169,7 @@ namespace AppShelf
     [DataContract] internal sealed class MediaPcDevice
     {
         [DataMember] public string Id;
-        [DataMember] public string Name;
+        [DataMember] public string Name { get; set; }
         [DataMember] public string CredentialHash;
     }
     [DataContract] internal sealed class MediaPcIdentity
