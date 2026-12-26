@@ -365,7 +365,8 @@ namespace AppShelf
         private Pending pending;
         private bool stopped;
         internal readonly string InstanceId = MediaPcWire.Uuid();
-        internal readonly string PcName = MediaPcWire.Label(Environment.MachineName, 64);
+        internal readonly string PcName = PcLabel();
+        private static string PcLabel() { string name=MediaPcWire.Label(Environment.MachineName,64); return name.Length==0?"PC":name; }
         private sealed class Pending { internal string Id, Name, Hash, Status; internal long Until; }
         private sealed class Lease { internal string Token, Session, Revision; internal long Until; }
         private sealed class Reply { internal string Result; internal long Until; }
@@ -417,7 +418,7 @@ namespace AppShelf
                 var p = new MediaPcDevice { Id=pending.Id, Name=pending.Name, CredentialHash=pending.Hash };
                 if(old!=null)store.Identity.Phones.Remove(old);
                 store.Identity.Phones.Add(p);
-                try { store.Save(); leases.Remove(p.Id); pending.Status="accepted"; return true; }
+                try { store.Save(); ForgetClient(p.Id); pending.Status="accepted"; return true; }
                 catch { store.Identity.Phones.Remove(p); if(old!=null)store.Identity.Phones.Add(old); pending.Status="denied"; return false; }
             }
         }
@@ -428,9 +429,14 @@ namespace AppShelf
                 var phone = store.Identity.Phones.FirstOrDefault(p=>p.Id==id);
                 if (phone==null) return false;
                 store.Identity.Phones.Remove(phone);
-                try { store.Save(); leases.Remove(id); return true; }
+                try { store.Save(); ForgetClient(id); return true; }
                 catch { store.Identity.Phones.Add(phone); return false; }
             }
+        }
+        private void ForgetClient(string id)
+        {
+            leases.Remove(id);
+            foreach(var key in replies.Keys.Where(x=>x.StartsWith(id+"/",StringComparison.Ordinal)).ToList()) replies.Remove(key);
         }
         private bool IsAuth(string id, string hash)
         {
@@ -599,7 +605,7 @@ namespace AppShelf
         private readonly object gate=new object();
         private readonly List<TcpClient> active=new List<TcpClient>();
         private readonly System.Threading.Timer networkMonitor;
-        private int disposed;
+        private int disposed, checkingNetwork;
         private sealed class Request
         {
             internal string Method,Path,Client,Credential;
@@ -614,8 +620,15 @@ namespace AppShelf
             listener=new TcpListener(address,port);
             listener.Server.ExclusiveAddressUse=true;
             listener.Start(4);
-            networkMonitor=new System.Threading.Timer(delegate { try { if (!stillPrivate()) Dispose(); } catch { Dispose(); } },null,1000,1000);
+            networkMonitor=new System.Threading.Timer(delegate { CheckNetwork(); },null,1000,1000);
             Task.Run((Func<Task>)Accept);
+        }
+        private void CheckNetwork()
+        {
+            if (!Running || Interlocked.CompareExchange(ref checkingNetwork,1,0)!=0) return;
+            try { if (!stillPrivate()) Dispose(); }
+            catch { Dispose(); }
+            finally { Interlocked.Exchange(ref checkingNetwork,0); }
         }
         internal bool Running { get { return Volatile.Read(ref disposed)==0; } }
         internal int Port { get { return ((IPEndPoint)listener.LocalEndpoint).Port; } }

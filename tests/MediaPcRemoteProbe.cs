@@ -22,6 +22,7 @@ namespace AppShelf
             internal Action Changed,TrackChanged,PlaybackChanged;
             internal int Sends;
             internal bool Playing,Direct=true,Next=true,Previous=true,Refuse;
+            internal TaskCompletionSource<bool> Hold;
             internal string Title="Synthetic track";
             public IDisposable Watch(Action changed){Changed=changed;return new Registration();}
             public IMusicSession Current(){return this;}
@@ -33,7 +34,7 @@ namespace AppShelf
                 token.ThrowIfCancellationRequested(); Sends++;
                 if(Refuse)return Task.FromResult(false);
                 if(command==MusicCommand.PlayPause) { Playing=!p.Playing; if(PlaybackChanged!=null)PlaybackChanged(); }
-                return Task.FromResult(true);
+                return Hold==null?Task.FromResult(true):Hold.Task;
             }
         }
         private static T Wait<T>(Task<T> task)
@@ -50,8 +51,10 @@ namespace AppShelf
         }
         private sealed class Response {internal int Code;internal string Body;}
         private static Response Request(int port,string pin,string method,string route,string id,string secret,string json)
+        { return Wait(RequestAsync(port,pin,method,route,id,secret,json)); }
+        private static Task<Response> RequestAsync(int port,string pin,string method,string route,string id,string secret,string json)
         {
-            return Wait(Task.Run(delegate{
+            return Task.Run(delegate{
                 using(var client=new TcpClient())
                 {
                     client.ReceiveTimeout=10000;client.SendTimeout=10000;
@@ -84,7 +87,7 @@ namespace AppShelf
                         return new Response{Code=Int32.Parse(raw.Substring(9,3)),Body=MediaPcWire.Utf8.GetString(data)};
                     }
                 }
-            }));
+            });
         }
         private static string PairJson(string proof,string id,string token)
         {return "{\"proof\":\""+proof+"\",\"clientId\":\""+id+"\",\"clientName\":\"Synthetic phone\",\"credential\":\""+token+"\"}";}
@@ -135,6 +138,8 @@ namespace AppShelf
                         Console.WriteLine("PW010 synthetic authorized state and commands");
                         var first=State(Request(port,pin,"GET","/state",id,secret,null));var other=State(Request(port,pin,"GET","/state",secondId,second,null));
                         Check(first.Available && first.Status=="ready" && first.Title=="Synthetic track" && first.Revision==other.Revision && first.StateToken!=other.StateToken,"actual stable state + independent token");
+                        var foreign=Result(Request(port,pin,"POST","/command",secondId,second,Command(first,MediaPcWire.Uuid(),"next",null)));
+                        Check(foreign.Result=="stale" && fake.Sends==0,"lease cannot cross client IDs");
                         string req=MediaPcWire.Uuid(),body=Command(first,req,"setPlaying",true);
                         var result=Result(Request(port,pin,"POST","/command",id,secret,body));
                         Check(result.Result=="accepted" && result.State.Playing && fake.Sends==1,"actual explicit play");
@@ -159,9 +164,27 @@ namespace AppShelf
                         Check(Request(port,pin,"GET","/state",secondId,secret,null).Code==401,"credential can't switch IDs");
                         Check(Request(port,pin,"POST","/command",id,secret,"{\"requestId\":\"x\",\"requestId\":\"y\"}").Code==400,"duplicate keys rejected");
                         Check(Request(port,pin,"POST","/command",id,secret,new string('x',4097)).Code==400,"body bound");
+                        live=State(Request(port,pin,"GET","/state",id,secret,null));
+                        fake.Hold=new TaskCompletionSource<bool>();
+                        int before=fake.Sends;
+                        string concurrent=Command(live,MediaPcWire.Uuid(),"next",null);
+                        var inflight=RequestAsync(port,pin,"POST","/command",id,secret,concurrent);
+                        for(int i=0;i<30&&fake.Sends==before;i++)Pump();
+                        Check(fake.Sends==before+1,"first command entered provider");
+                        var duplicate=Result(Request(port,pin,"POST","/command",id,secret,concurrent));
+                        Check(duplicate.Result=="busy" && fake.Sends==before+1,"concurrent duplicate not executed");
+                        fake.Hold.SetResult(true);fake.Hold=null;
+                        Check(Result(Wait(inflight)).Result=="accepted","original command result retained");
+                        Check(Result(Request(port,pin,"POST","/command",id,secret,concurrent)).Result=="accepted"&&fake.Sends==before+1,"completed duplicate preserves original result");
                         live=State(Request(port,pin,"GET","/state",id,secret,null));Thread.Sleep(5300);
                         Check(Result(Request(port,pin,"POST","/command",id,secret,Command(live,MediaPcWire.Uuid(),"previous",null))).Result=="stale","lease TTL");
                         Check(protocol.Revoke(secondId) && Request(port,pin,"GET","/state",secondId,second,null).Code==401,"revocation");
+                        string replacement=MediaPcWire.RandomToken();
+                        proof=protocol.BeginPair();
+                        Check(Request(port,pin,"POST","/pair/start",null,null,PairJson(proof,id,replacement)).Body.Contains("pending"),"same client re-pair pending");
+                        Check(Request(port,pin,"GET","/state",id,replacement,null).Code==401 && protocol.Approve(true),"replacement requires explicit approval");
+                        Check(Request(port,pin,"GET","/state",id,secret,null).Code==401 && Request(port,pin,"GET","/state",id,replacement,null).Code==200,"old credential revoked by re-pair");
+                        secret=replacement;
                         privateNetwork=false; Thread.Sleep(1500);Check(!server.Running,"network profile loss closes listener");
                     }
                     string encrypted=File.ReadAllText(path,MediaPcWire.Utf8);
