@@ -1,4 +1,4 @@
-name: Final exact historical review WPF evidence
+name: Exact Device connections and historical review native WPF
 on:
   push:
     branches: [verify/rem002-partial-sync-fast-win]
@@ -11,18 +11,31 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: '9a5f9838f98210b6dddfb032af58eba7189db6bb'
+          ref: '842131559aff3cb862eb3b186c43b67505bec91f'
           fetch-depth: 0
           persist-credentials: false
+      - name: Actual Settings Device connections entry and media pairing regression
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -ne '842131559aff3cb862eb3b186c43b67505bec91f') { throw 'Candidate mismatch' }
+          $env:APPSHELF_PW010_UI_IMAGES=Join-Path $env:RUNNER_TEMP 'pw010-images'
+          New-Item -ItemType Directory -Force -Path $env:APPSHELF_PW010_UI_IMAGES | Out-Null
+          & powershell.exe -NoProfile -STA -File tests\Package6Ui.Tests.ps1
+          if ($LASTEXITCODE) { throw 'Settings native regression failed' }
+          if (!(Test-Path -LiteralPath (Join-Path $env:APPSHELF_PW010_UI_IMAGES 'pw010-device-settings-entry.png'))) { throw 'Actual Device connections settings evidence absent' }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-device-settings-WPF
+          path: '${{ runner.temp }}/pw010-images/**'
+          if-no-files-found: error
       - name: Exact WPF historical review and current unmatched explanation
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -ne '9a5f9838f98210b6dddfb032af58eba7189db6bb') { throw 'Candidate mismatch' }
           $env:APPSHELF_WIDGET_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'widget-images'
           $env:APPSHELF_INBOX_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'inbox-images'
           New-Item -ItemType Directory -Force -Path $env:APPSHELF_WIDGET_CI_IMAGES,$env:APPSHELF_INBOX_CI_IMAGES | Out-Null
           & powershell.exe -NoProfile -STA -File tests\ReminderPanelAudit.Tests.ps1
-          if ($LASTEXITCODE) { throw 'WPF audit failed' }
+          if ($LASTEXITCODE) { throw 'Historical WPF audit failed' }
       - uses: actions/upload-artifact@v6
         with:
           name: final-exact-historical-review-WPF
