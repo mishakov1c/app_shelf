@@ -1,4 +1,4 @@
-name: Refresh verified AppShelf REM-002 single confirm beta paired feed and prove updater
+name: Refresh verified AppShelf weekday anchor beta.4 feed and prove updater
 on:
   push:
     branches: [release/rem002-single-confirm-beta3-feed]
@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify-and-refresh:
     if: >-
-      ${{ github.event.head_commit.message == 'refresh-paired-beta-feed: AppShelf 2.44.0-beta.3' }}
+      ${{ github.event.head_commit.message == 'refresh-paired-beta-feed: AppShelf 2.44.0-beta.4' }}
     runs-on: windows-latest
     timeout-minutes: 20
     permissions:
@@ -25,12 +25,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = '2.44.0-beta.3'
-          $sha = '3ec612a030ae2948980e4fe2fcc5fddca4ab4710'
+          $tag = '2.44.0-beta.4'
+          $sha = '08c84154d21c0626444ba5739334c5e84b8efaf9'
           $peer = 'mishakov1c/PocketHub'
           $peerTag = 'v1.6.0-beta.3'
           $peerSha = '31cb6d763ed1e6c5ccb2a1ac9124b1966f02499b'
-          foreach ($gate in @(@{id='51933021717';sha=$sha},@{id='51933099504';sha='8ee38795a3a4adec2fcc025e072e37f31a1f7005'},@{id='51933061456';sha='2f8d6949047290689edd8c39031775969a33cef2'})) {
+          foreach ($gate in @(@{id='51967772670';sha=$sha},@{id='51967662144';sha='5a005b65ea6da27d626c35f2164d9bf78970c13c'})) {
             $r = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($gate.id)" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or $r.head_sha -ne $gate.sha -or $r.status -ne 'completed' -or $r.conclusion -ne 'success') { throw 'Exact Windows or native pair gate not green.' }
           }
@@ -39,9 +39,9 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $r.head_sha -ne $gate.sha -or $r.status -ne 'completed' -or $r.conclusion -ne 'success') { throw 'Exact Android gates not green.' }
           }
           $as = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $as.id -ne 498292747 -or $as.tag_name -ne $tag -or $as.target_commitish -ne $sha -or $as.draft -or -not $as.prerelease) { throw 'AppShelf public prerelease identity mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $as.id -ne 498578255 -or $as.tag_name -ne $tag -or $as.target_commitish -ne $sha -or $as.draft -or -not $as.prerelease) { throw 'AppShelf public prerelease identity mismatch.' }
           $asset = @($as.assets | Where-Object name -eq 'AppShelf.exe')
-          if ($asset.Count -ne 1 -or $asset[0].id -ne 945833426 -or $asset[0].digest -ne 'sha256:fc222202dc61ee47050c42daeca76d45bfd04bcf00178fe489dc89cb422a6aea' -or $asset[0].size -ne 2804224 -or $asset[0].state -ne 'uploaded') { throw 'AppShelf public EXE identity mismatch.' }
+          if ($asset.Count -ne 1 -or $asset[0].id -ne 947248460 -or $asset[0].digest -ne 'sha256:118a5c9bd6cc51d5677043143f3e3877aaea14174a1cad24a1493d69da0b8463' -or $asset[0].size -ne 2804736 -or $asset[0].state -ne 'uploaded') { throw 'AppShelf public EXE identity mismatch.' }
           $ref = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha
           if ($LASTEXITCODE -ne 0 -or $ref -ne $sha) { throw 'AppShelf tag mismatch.' }
           $stable = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
@@ -54,6 +54,11 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $peerRef -ne $peerSha) { throw 'PocketHub tag mismatch.' }
           $peerStable = gh api "repos/$peer/releases/latest" --jq .tag_name
           if ($LASTEXITCODE -ne 0 -or $peerStable -ne 'v1.5.0') { throw 'PocketHub latest stable changed.' }
+          $diff = gh api "repos/$env:GITHUB_REPOSITORY/compare/cbcfe0569ab919478ff3f045f5fc060f47a5e9ac...$sha" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or @($diff.files).Count -ne 1 -or $diff.files[0].filename -ne 'tests/ReminderEditorUpgrade.Tests.ps1') { throw 'Native pair must be product-identical to final source.' }
+          $publicBinary = Join-Path $env:RUNNER_TEMP 'verified-weekday-beta4.exe'
+          Invoke-WebRequest -Uri $asset[0].browser_download_url -TimeoutSec 90 -OutFile $publicBinary
+          if ((Get-FileHash -LiteralPath $publicBinary -Algorithm SHA256).Hash.ToLowerInvariant() -ne '118a5c9bd6cc51d5677043143f3e3877aaea14174a1cad24a1493d69da0b8463' -or (Get-Item -LiteralPath $publicBinary).Length -ne 2804736 -or (Get-Item -LiteralPath $publicBinary).VersionInfo.ProductVersion -ne $tag) { throw 'Downloaded public binary does not match CI.' }
           $oldRaw = gh api "repos/$env:GITHUB_REPOSITORY/contents/releases.json?ref=update-feed" --jq .content
           if ($LASTEXITCODE -ne 0) { throw 'Feed read failed.' }
           $old = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($oldRaw -join ''))) | ConvertFrom-Json
@@ -69,20 +74,24 @@ jobs:
           }
           $stableRelease = @($new.releases | Where-Object tag_name -eq '2.43.0')
           $betaRelease = @($new.releases | Where-Object tag_name -eq $tag)
-          if ($stableRelease.Count -ne 1 -or $stableRelease[0].draft -or $stableRelease[0].prerelease -or $stableRelease[0].assets[0].digest -ne 'sha256:8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -or $betaRelease.Count -ne 1 -or $betaRelease[0].draft -or -not $betaRelease[0].prerelease -or $betaRelease[0].assets[0].digest -ne 'sha256:fc222202dc61ee47050c42daeca76d45bfd04bcf00178fe489dc89cb422a6aea') { throw 'Feed exact stable/beta mismatch.' }
+          if ($stableRelease.Count -ne 1 -or $stableRelease[0].draft -or $stableRelease[0].prerelease -or $stableRelease[0].assets[0].digest -ne 'sha256:8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -or $betaRelease.Count -ne 1 -or $betaRelease[0].draft -or -not $betaRelease[0].prerelease -or $betaRelease[0].assets[0].digest -ne 'sha256:118a5c9bd6cc51d5677043143f3e3877aaea14174a1cad24a1493d69da0b8463') { throw 'Feed exact stable/beta mismatch.' }
           Write-Host "PASS feed prior history and stable digest unchanged."
       - name: Verify actual published stable opt-in and prior beta updater
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP ('rem002-beta3-updater-' + [Guid]::NewGuid().ToString('N'))
+          $root = Join-Path $env:RUNNER_TEMP ('rem002-beta4-updater-' + [Guid]::NewGuid().ToString('N'))
           [void][IO.Directory]::CreateDirectory($root)
           $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          $probe = Join-Path $root 'PublishedRem002Beta4Updater.ps1'
+          $priorProbe = [IO.File]::ReadAllText((Join-Path $PWD 'tests/PublishedRem002SingleConfirmUpdater.ps1'))
+          if ([regex]::Matches($priorProbe, '2804224').Count -ne 1) { throw 'Expected exactly one prior binary size assertion.' }
+          [IO.File]::WriteAllText($probe, $priorProbe.Replace('2804224','2804736'), [Text.UTF8Encoding]::new($false))
           foreach ($prior in @(
             @{Version='2.43.0';Hash='8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075'},
-            @{Version='2.44.0-beta.2';Hash='8bc38d74b499840836bf506e059b8764a0729f95b7e2c57eec0000b70841c570'})) {
+            @{Version='2.44.0-beta.3';Hash='fc222202dc61ee47050c42daeca76d45bfd04bcf00178fe489dc89cb422a6aea'})) {
             $binary = Join-Path $root ($prior.Version + '.exe')
             Invoke-WebRequest -Uri ('https://github.com/mishakov1c/app_shelf/releases/download/' + $prior.Version + '/AppShelf.exe') -TimeoutSec 60 -OutFile $binary
-            & $powershell -NoProfile -STA -File tests\PublishedRem002SingleConfirmUpdater.ps1 -Binary $binary -ExpectedInstalled $prior.Version -ExpectedBinaryHash $prior.Hash -ExpectedStableHash '8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -ExpectedStableVersion '2.43.0' -ExpectedBetaHash 'fc222202dc61ee47050c42daeca76d45bfd04bcf00178fe489dc89cb422a6aea' -ExpectedBetaVersion '2.44.0-beta.3' -Profile (Join-Path $root ($prior.Version + '-profile'))
+            & $powershell -NoProfile -STA -File $probe -Binary $binary -ExpectedInstalled $prior.Version -ExpectedBinaryHash $prior.Hash -ExpectedStableHash '8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -ExpectedStableVersion '2.43.0' -ExpectedBetaHash '118a5c9bd6cc51d5677043143f3e3877aaea14174a1cad24a1493d69da0b8463' -ExpectedBetaVersion '2.44.0-beta.4' -Profile (Join-Path $root ($prior.Version + '-profile'))
             if ($LASTEXITCODE -ne 0) { throw "Actual $($prior.Version) updater verification failed." }
           }
