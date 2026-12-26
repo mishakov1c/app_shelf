@@ -1,0 +1,117 @@
+name: Exact native single known legacy closed occurrence pair
+on:
+  push:
+    branches: [verify/rem002-single-confirm-pair]
+    paths: ['.github/workflows/rem002-single-confirm-pair.yml']
+permissions:
+  contents: read
+env:
+  PC_SHA: '8f0c409d0dfac75208d456781721d06938dfd0ec'
+  ANDROID_SHA: '061ac7ff15ab038538e7b4e4d8580b4f4baea53e'
+jobs:
+  windows-export:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: '8f0c409d0dfac75208d456781721d06938dfd0ec'
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact Windows native SQLite singleton export
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -ne $env:PC_SHA) { throw 'Wrong Windows source' }
+          $env:HISTORICAL_OCCURRENCE_PAIR=Join-Path $env:RUNNER_TEMP 'historical-pair'
+          $env:HISTORICAL_OCCURRENCE_PAIR_MODE='confirm-export'
+          & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
+          if ($LASTEXITCODE) { throw 'Native Windows fixture failed' }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-windows-historical-native-wire
+          path: '${{ runner.temp }}/historical-pair/**'
+          if-no-files-found: error
+  android-native:
+    needs: windows-export
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/PocketHub
+          ref: '061ac7ff15ab038538e7b4e4d8580b4f4baea53e'
+          fetch-depth: 0
+          path: android
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+          cache-read-only: true
+      - uses: actions/download-artifact@v5
+        with:
+          name: exact-windows-historical-native-wire
+          path: '${{ runner.temp }}/historical-pair'
+      - name: Actual Android Room reviews exact historical variants and exports decisions
+        run: |
+          set -euo pipefail
+          test "$(git -C android rev-parse HEAD)" = "$ANDROID_SHA"
+          cd android
+          target=app/src/test/java/dev/mishakov/pockethub/sync/ReminderSnapshotSessionTest.kt
+          python3 - "$target" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1]); s=p.read_text()
+          target="    fun historicalConfirmedLegacyNativeWindowsStages() = runBlocking<Unit> {"
+          assert s.count(target)==1
+          p.write_text(s.replace(target,"    @Test fun historicalConfirmedLegacyNativeWindowsStages() = runBlocking<Unit> {"))
+          PY
+          test "$(git diff --name-only)" = "$target"
+          git diff -- "$target"
+          bash tools/ci_prepare_robolectric_sdks.sh
+          export HISTORICAL_OCCURRENCE_PAIR="$RUNNER_TEMP/historical-pair"
+          gradle :app:testDebugUnitTest --no-daemon --tests dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest.historicalConfirmedLegacyNativeWindowsStages
+          test -f "$HISTORICAL_OCCURRENCE_PAIR/resolved/ph-space-v1.json"
+          test "$(find "$HISTORICAL_OCCURRENCE_PAIR/resolved" -name 'ph2-*.json' | wc -l)" -ge 1
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          cases=[c for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
+          matches=[c for c in cases if c.get("name")=="historicalConfirmedLegacyNativeWindowsStages" and not any(c.find(x) is not None for x in ("failure","skipped","error"))]
+          assert len(matches)==1
+          PY
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Android-historical-pair-junit
+          path: android/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-android-historical-native-wire
+          path: '${{ runner.temp }}/historical-pair/**'
+          if-no-files-found: error
+  windows-native-import:
+    needs: android-native
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: '8f0c409d0dfac75208d456781721d06938dfd0ec'
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: exact-android-historical-native-wire
+          path: '${{ runner.temp }}/historical-pair'
+      - name: Actual Windows SQLite reopens and imports Android decisions, proves no repeated partial
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -ne $env:PC_SHA) { throw 'Wrong Windows source' }
+          $env:HISTORICAL_OCCURRENCE_PAIR=Join-Path $env:RUNNER_TEMP 'historical-pair'
+          $env:HISTORICAL_OCCURRENCE_PAIR_MODE='confirm-verify'
+          & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
+          if ($LASTEXITCODE) { throw 'Native Windows historical pair return failed' }
