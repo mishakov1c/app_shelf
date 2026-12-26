@@ -233,18 +233,18 @@ internal static class SnapshotProbe
                 if(n==ReminderSyncSpace.ObjectName) root.Files.Add(n,raw); else root.Child.Files.Add(n,raw);
             }
             var db=new SqliteReminderStore(path); var client=new ReminderSyncClient(db,root);
-            var before=Read(db);
+            var importBefore=Read(db);
             var applied=client.Synchronize();
             Check(applied.SkippedOccurrences==0&&applied.ConflictCount==0&&applied.PendingCount==0,
                 "Windows did not receive actual Android singleton confirmation: "+applied.SkippedOccurrences+"/"+applied.ConflictCount+"/"+applied.PendingCount);
-            CheckSingleConfirmed(db,before);
+            CheckSingleConfirmed(db,importBefore);
             db=new SqliteReminderStore(path); client=new ReminderSyncClient(db,root); applied=client.Synchronize();
             Check(applied.SkippedOccurrences==0&&applied.ConflictCount==0&&applied.PendingCount==0,"repeat/restart confirmation");
-            CheckSingleConfirmed(db,before);
-            var fresh=Join("confirmed-fresh",false);
-            var freshPass=new ReminderSyncClient(fresh,root).Synchronize();
-            Check(freshPass.SkippedOccurrences==0&&freshPass.ConflictCount==0,"new device re-opened explicit confirmation");
-            CheckSingleConfirmed(fresh,before);
+            CheckSingleConfirmed(db,importBefore);
+            var importFresh=Join("confirmed-importFresh",false);
+            var importFreshPass=new ReminderSyncClient(importFresh,root).Synchronize();
+            Check(importFreshPass.SkippedOccurrences==0&&importFreshPass.ConflictCount==0,"new device re-opened explicit confirmation");
+            CheckSingleConfirmed(importFresh,importBefore);
             Console.WriteLine("PASS Android explicit confirmation received by exact Windows established and newly joined profile; no repeat, no old occurrence or schedule mutation");
             return;
         }
