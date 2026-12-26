@@ -9323,6 +9323,10 @@ namespace AppShelf
                 selected=item==null?null:item.Tag as SqliteReminderStore.ReminderSyncConflictDisplay;
                 local=cloud=null; historicalChoice=null; choices.Children.Clear(); details.IsExpanded=false;
                 if(selected==null) { name.Text=help.Text=technical.Text=""; enable(); return; }
+                bool diagnostic=selected.Kind=="diagnostic";
+                heading.Text=diagnostic?UiLanguage.T("Причина частичного обмена","Why exchange is partial"):UiLanguage.T("Выберите вариант","Choose a version");
+                dialog.Title=diagnostic||selected.HistoricalVariants!=null
+                    ?UiLanguage.T("Проверка обмена","Exchange review"):UiLanguage.T("Конфликт синхронизации","Sync conflict");
                 name.Text=ReminderConflictText.Title(selected.Title);
                 help.Text=(selected.Kind=="series"&&selected.SeriesKind!="queued-occurrence"?"":ReminderConflictText.Slot(selected.Original)+"\n")+
                     ReminderConflictText.Explanation(selected);
