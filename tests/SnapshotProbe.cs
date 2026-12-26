@@ -1073,10 +1073,15 @@ internal static class SnapshotProbe
             var peerState=peer.LoadSnapshots(space);
             var heads=root.Child.Files.ToList().Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).ToList();
             Check(heads.Count==2,"historical cloud fixture heads");
+            int headIndex=0;
             foreach(var pair in heads)
             {
                 var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
-                var updated=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,old.Records.Concat(records).ToList());
+                // A current verified head may legitimately lack one old
+                // terminal. Presence of the exact accepted terminal elsewhere
+                // with no contradictory variant is sufficient (sparse proof).
+                var headRows=recurring&&headIndex++==1?records.Where(e=>e.RecordId!=winners[3].RecordId):records;
+                var updated=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,old.Records.Concat(headRows).ToList());
                 updated.Version=old.Version; updated.Gate=old.Gate;
                 string raw=updated.Encode(),name=updated.Name(raw);
                 root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);

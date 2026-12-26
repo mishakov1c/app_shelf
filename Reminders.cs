@@ -9161,8 +9161,19 @@ namespace AppShelf
                 if (_reminderSyncStatus != null)
                     _reminderSyncStatus.Text = UiLanguage.T("Не удалось проверить очередь и конфликты", "Could not check queue and conflicts");
             }
-            _reminderSyncConflictRows = rows;
             int historical=0; foreach(var row in rows) if(row.HistoricalVariants!=null||row.Kind=="diagnostic") historical++;
+            if(historical>0)
+            {
+                var ordered=new List<SqliteReminderStore.ReminderSyncConflictDisplay>(rows);
+                ordered.Sort(delegate(SqliteReminderStore.ReminderSyncConflictDisplay a,SqliteReminderStore.ReminderSyncConflictDisplay b) {
+                    int title=StringComparer.CurrentCultureIgnoreCase.Compare(a.Title??"",b.Title??"");
+                    if(title!=0) return title;
+                    int date=StringComparer.Ordinal.Compare(a.Original??"",b.Original??"");
+                    return date!=0?date:StringComparer.Ordinal.Compare(a.RecordId,b.RecordId);
+                });
+                rows=ordered.AsReadOnly();
+            }
+            _reminderSyncConflictRows = rows;
             _reminderSyncConflicts.Text = rows.Count == 0 ? "" : historical>0
                 ? String.Format(UiLanguage.T("Срабатываний требуют проверки: {0}. Остальные записи синхронизируются.",
                     "Occurrences needing review: {0}. Other records keep syncing."),rows.Count)
