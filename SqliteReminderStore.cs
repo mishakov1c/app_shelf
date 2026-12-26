@@ -2659,6 +2659,20 @@ namespace AppShelf
                 var retainedProof=new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
                 foreach(var e in group.Values) retainedProof[e.ObjectName()]=e;
                 var full=fullGroups[latest.Collection+"\n"+latest.RecordId];
+                var confirmedProof=new HashSet<string>(StringComparer.Ordinal);
+                // Preserve exactly one actual terminal-to-terminal pair for a
+                // confirmed legacy slot, even when the latest equivalent row
+                // or a newer closed slot would otherwise prune the proof.
+                if(slot!=null&&recurring.Contains(slot.Series))
+                {
+                    var witness=SqliteReminderStore.MatchingTerminalWitness(latest,full);
+                    if(witness!=null)
+                    {
+                        var parent=SqliteReminderStore.MatchingTerminalParent(witness,full);
+                        retainedProof[parent.ObjectName()]=parent; retainedProof[witness.ObjectName()]=witness;
+                        confirmedProof.Add(parent.ObjectName()); confirmedProof.Add(witness.ObjectName());
+                    }
+                }
                 foreach(var terminal in group.Values)
                 {
                     var intent=ReminderSlotAction.Decode(terminal);
@@ -2688,10 +2702,11 @@ namespace AppShelf
                     var proof=new Coverage(group.Values);
                     var retained=new List<ReminderSyncEnvelope>{latest};
                     foreach(var row in retainedProof.Values)
-                        if(!latest.SameEnvelope(row)&&(!proof.EquivalentTerminalHistory(row)||
+                        if(!latest.SameEnvelope(row)&&(confirmedProof.Contains(row.ObjectName())||!proof.EquivalentTerminalHistory(row)||
                             !group.ContainsKey(row.DeviceId)||!group[row.DeviceId].SameEnvelope(row)))
                             retained.Add(row);
-                    if(unresolvedTerminal)
+                    if(confirmedProof.Count!=0&&!unresolvedTerminal) result.AddRange(retained);
+                    else if(unresolvedTerminal)
                     {
                         result.AddRange(retained);
                         string previousUnresolved;
@@ -5888,6 +5903,30 @@ namespace AppShelf
             return best;
         }
 
+        internal static ReminderSyncEnvelope MatchingTerminalParent(ReminderSyncEnvelope witness,IEnumerable<ReminderSyncEnvelope> history)
+        {
+            var action=ReminderSlotAction.Decode(witness);
+            long counter;
+            if(!ReminderFieldMerge.Views.PastTerminal(action)||witness.SchemaVersion!=1||
+                !Int64.TryParse(action.BaseCounter,NumberStyles.None,CultureInfo.InvariantCulture,out counter)||
+                counter>=witness.Counter) return null;
+            foreach(var item in history)
+                if(item.SchemaVersion==witness.SchemaVersion&&item.Counter==counter&&item.DeviceId==action.BaseDevice&&
+                    ReminderSlotAction.Same(action,ReminderSlotAction.Decode(item))) return item;
+            return null;
+        }
+
+        internal static ReminderSyncEnvelope MatchingTerminalWitness(ReminderSyncEnvelope latest,IEnumerable<ReminderSyncEnvelope> history)
+        {
+            var action=ReminderSlotAction.Decode(latest);
+            if(!ReminderFieldMerge.Views.PastTerminal(action)||latest.SchemaVersion!=1) return null;
+            ReminderSyncEnvelope best=null;
+            foreach(var candidate in history)
+                if(candidate.SchemaVersion==latest.SchemaVersion&&ReminderSlotAction.Same(action,ReminderSlotAction.Decode(candidate))&&
+                    MatchingTerminalParent(candidate,history)!=null&&(best==null||ReminderSyncClient.Compare(candidate,best)>0)) best=candidate;
+            return best;
+        }
+
         internal static bool TerminalBranchCovered(ReminderSyncEnvelope rival,ReminderSyncEnvelope terminal,
             IEnumerable<ReminderSyncEnvelope> history)
         {
@@ -5923,7 +5962,25 @@ namespace AppShelf
                 journal.FindConflict(root.Id)==null&&journal.FindSeriesConflict(root.Id)==null&&
                 !new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==root.Id)&&
                 views.UnanimousHistoricalTerminal(winner);
-            if(!action.HasOrigin&&!historicalAgreement) return false;
+            bool confirmedHistorical=false;
+            var historicalConflict=journal.FindConflict(id);
+            if(rule.Repeat!="once"&&winner.SchemaVersion==1&&views!=null&&remote!=null&&
+                local==null&&row==null&&!root.AwaitingRestoreCheck&&!ReminderStore.IsInbox(root)&&
+                (historicalConflict==null||historicalConflict.LocalCounter==0&&historicalConflict.HistoricalChoices!=null)&&
+                journal.FindSeriesConflict(id)==null&&journal.FindConflict(root.Id)==null&&journal.FindSeriesConflict(root.Id)==null&&
+                !new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==root.Id))
+            {
+                List<ReminderSyncEnvelope> actual;
+                if(groups.TryGetValue("reminder_occurrences\n"+id,out actual)&&views.UnanimousHistoricalTerminal(remote))
+                {
+                    var parent=MatchingTerminalParent(winner,actual);
+                    confirmedHistorical=queued.Count==0&&(baseline==null||winner.SameEnvelope(baseline)||
+                        ReminderSlotAction.Same(action,ours))&&winner.SameEnvelope(remote)&&MatchingTerminalWitness(winner,actual)!=null||
+                        queued.Count==1&&parent!=null&&winner.SameEnvelope(queued[0])&&winner.SameEnvelope(baseline)&&
+                            journal.SlotBase(id)==parent.ObjectName();
+                }
+            }
+            if(!action.HasOrigin&&!historicalAgreement&&!confirmedHistorical) return false;
             if(baseline!=null&&baseline.Payload==null&&!winner.SameEnvelope(baseline)) return false;
             if(local!=null&&!ReminderSlotAction.Same(local,ours)&&!ReminderSlotAction.Same(local,action)) return false;
             if(row!=null&&!ReminderStore.IsTaskClosed(row)&&local==null) return false;
@@ -5951,7 +6008,7 @@ namespace AppShelf
                 journal.FindSeriesConflict(root.Id)==null&&!new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==root.Id)&&
                 (baseline==null||winner.SameEnvelope(baseline))&&HasDetachedChoiceProof(winner,action,groups,journal,pending);
             if(root.AwaitingRestoreCheck&&!recovered) return false;
-            if(!predecessor&&!recovered&&(remote==null||baseline==null||!winner.SameEnvelope(remote)||!winner.SameEnvelope(baseline))) return false;
+            if(!predecessor&&!recovered&&!confirmedHistorical&&(remote==null||baseline==null||!winner.SameEnvelope(remote)||!winner.SameEnvelope(baseline))) return false;
             if(queued.Count!=0)
             {
                 // A direct local edit to an already closed historical slot
@@ -6016,14 +6073,29 @@ namespace AppShelf
             return alternatives;
         }
 
+        private static List<ReminderSyncEnvelope> SingleHistoricalChoice(IEnumerable<ReminderSyncEnvelope> visible)
+        {
+            var rows=new List<ReminderSyncEnvelope>(visible);
+            var winner=ReminderFieldMerge.Latest(rows);
+            var action=ReminderSlotAction.Decode(winner);
+            if(winner==null||winner.SchemaVersion!=1||!ReminderFieldMerge.Views.PastTerminal(action)||
+                rows.Exists(e=>e.SchemaVersion!=winner.SchemaVersion||!ReminderSlotAction.Same(action,ReminderSlotAction.Decode(e)))) return null;
+            rows.Sort((a,b)=>ReminderSyncClient.Compare(b,a));
+            return rows;
+        }
+
         private static bool TryAddHistoricalReview(ReminderDocument doc,ReminderSqlSyncJournal journal,
             ReminderSyncApplyResult result,ReminderFieldMerge.Views views,ReminderSyncEnvelope series,
             ReminderSyncEnvelope baseline,ReminderSlotAction local,ReminderItem row,
             IList<ReminderSyncEnvelope> pending,Dictionary<string,List<ReminderSyncEnvelope>> groups,string id)
         {
-            if(views==null||!views.VerifiedChoiceInventory||series==null||series.Payload==null||baseline==null||
+            if(views==null||!views.VerifiedChoiceInventory||series==null||series.Payload==null||
                 local!=null||row!=null) return false;
-            var accepted=ReminderSlotAction.Decode(baseline);
+            List<ReminderSyncEnvelope> visible;
+            if(!groups.TryGetValue("reminder_occurrences\n"+id,out visible)) return false;
+            bool noBaseline=baseline==null;
+            var reference=baseline??ReminderFieldMerge.Latest(visible);
+            var accepted=ReminderSlotAction.Decode(reference);
             if(!ReminderFieldMerge.Views.PastTerminal(accepted)||accepted.Series!=series.RecordId) return false;
             var rule=ReminderSyncPayload.DecodeSeries(series).ToLocalCandidate();
             var root=doc.Reminders.Find(x=>x.Id==accepted.Series&&String.IsNullOrEmpty(x.ParentId));
@@ -6032,16 +6104,17 @@ namespace AppShelf
                 journal.FindConflict(root.Id)!=null||journal.FindSeriesConflict(root.Id)!=null||
                 journal.FindSeriesConflict(id)!=null||
                 new List<ReminderSyncEnvelope>(pending).Exists(e=>e.RecordId==id||e.RecordId==root.Id)) return false;
-            List<ReminderSyncEnvelope> visible;
-            if(!groups.TryGetValue("reminder_occurrences\n"+id,out visible)) return false;
-            var choices=HistoricalReviewChoices(baseline,visible);
+            if(noBaseline&&(root.Repeat=="once"||!views.UnanimousHistoricalTerminal(reference))) return false;
+            var choices=noBaseline?SingleHistoricalChoice(visible):HistoricalReviewChoices(baseline,visible);
             if(choices==null) return false;
-            var rival=choices[1]; string encoded=EncodeHistoricalChoices(choices);
+            var rival=noBaseline?choices[0]:choices[1]; string encoded=EncodeHistoricalChoices(choices);
+            long localCounter=noBaseline?0:baseline.Counter;
             var previous=journal.FindConflict(id);
-            long detected=previous!=null&&previous.HistoricalChoices==encoded&&previous.LocalPayload==baseline.Payload&&
-                previous.LocalDevice==baseline.DeviceId&&previous.LocalCounter==baseline.Counter?previous.Detected:DateTime.UtcNow.Ticks;
+            if(noBaseline&&previous!=null&&(previous.LocalCounter!=0||previous.HistoricalChoices==null)) return false;
+            long detected=previous!=null&&previous.HistoricalChoices==encoded&&previous.LocalPayload==reference.Payload&&
+                previous.LocalDevice==reference.DeviceId&&previous.LocalCounter==localCounter?previous.Detected:DateTime.UtcNow.Ticks;
             journal.SaveConflict(new ReminderSqlSyncJournal.ReminderSyncConflictRow {
-                RecordId=id,LocalPayload=baseline.Payload,LocalDevice=baseline.DeviceId,LocalCounter=baseline.Counter,
+                RecordId=id,LocalPayload=reference.Payload,LocalDevice=reference.DeviceId,LocalCounter=localCounter,
                 RemotePayload=rival.Payload,RemoteDevice=rival.DeviceId,RemoteCounter=rival.Counter,
                 RemoteObject=rival.ObjectName(),Detected=detected,HistoricalChoices=encoded
             });
@@ -6820,10 +6893,13 @@ namespace AppShelf
         {
             string id=conflict.RecordId;
             var accepted=journal.Current("reminder_occurrences",id);
-            var stored=ReminderSlotAction.Decode(accepted);
+            bool noBaseline=conflict.LocalCounter==0;
+            var shown=DecodeHistoricalChoices(conflict.HistoricalChoices);
+            var stored=ReminderSlotAction.Decode(noBaseline?shown.Count==0?null:shown[0]:accepted);
             if(!journal.UsesSnapshots()||!ReminderFieldMerge.Views.PastTerminal(stored)||
-                accepted.DeviceId!=conflict.LocalDevice||accepted.Counter!=conflict.LocalCounter||
-                accepted.Payload!=conflict.LocalPayload)
+                (noBaseline?accepted!=null||shown[0].DeviceId!=conflict.LocalDevice||shown[0].Payload!=conflict.LocalPayload:
+                 accepted.DeviceId!=conflict.LocalDevice||accepted.Counter!=conflict.LocalCounter||
+                 accepted.Payload!=conflict.LocalPayload))
             { db.Exec("COMMIT;"); return "stale"; }
             var root=current.Reminders.Find(r=>r.Id==stored.Series&&String.IsNullOrEmpty(r.ParentId));
             var rule=journal.Current("reminders",stored.Series);
@@ -6835,8 +6911,8 @@ namespace AppShelf
                 new List<ReminderSyncEnvelope>(journal.Pending(Int32.MaxValue)).Exists(e=>e.RecordId==id||e.RecordId==root.Id))
             { db.Exec("COMMIT;"); return "stale"; }
             var visible=new List<ReminderSyncEnvelope>(all.Values).FindAll(e=>e.Collection=="reminder_occurrences"&&e.RecordId==id);
-            var choices=HistoricalReviewChoices(accepted,visible);
-            if(choices==null||EncodeHistoricalChoices(choices)!=conflict.HistoricalChoices)
+            var choices=noBaseline?SingleHistoricalChoice(visible):HistoricalReviewChoices(accepted,visible);
+            if(noBaseline&&root.Repeat=="once"||choices==null||EncodeHistoricalChoices(choices)!=conflict.HistoricalChoices)
             { db.Exec("COMMIT;"); return "stale"; }
             var selected=choices.Find(e=>e.ObjectName()==historicalChoice);
             if(selected==null) { db.Exec("COMMIT;"); return "stale"; }
@@ -6943,6 +7019,7 @@ namespace AppShelf
                     var remoteAction=ReminderSlotAction.Decode(new ReminderSyncEnvelope {
                         Collection="reminder_occurrences",RecordId=row.RecordId,Payload=row.RemotePayload,
                         DeviceId=row.RemoteDevice,Counter=Math.Max(1,row.RemoteCounter),SchemaVersion=ReminderSqlSyncJournal.PayloadSchema(row.RemotePayload) });
+                    if(row.HistoricalChoices!=null&&row.LocalCounter==0) localAction=null;
                     var identity=localAction??remoteAction;
                     string seriesId=identity==null?null:identity.Series;
                     string title=null; ReminderItem seriesItem=null;
@@ -6988,7 +7065,7 @@ namespace AppShelf
                             if(action==null||semantics.Exists(a=>ReminderSlotAction.Same(a,action))) continue;
                             semantics.Add(action);
                             variants.Add(new HistoricalVariant {ObjectName=entry.ObjectName(),State=action.State,
-                                Effective=action.Effective,Changed=action.ChangedLocal,Accepted=variants.Count==0});
+                                Effective=action.Effective,Changed=action.ChangedLocal,Accepted=row.LocalCounter>0&&variants.Count==0});
                         }
                         historicalVariants=variants.AsReadOnly();
                     }

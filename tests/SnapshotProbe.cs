@@ -94,6 +94,8 @@ internal static class SnapshotProbe
             string mode=Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR_MODE");
             if(mode=="export"||mode=="verify")
                 HistoricalNativePair(mode,Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR"));
+            else if(mode=="confirm-export"||mode=="confirm-verify"||mode=="confirm-local")
+                SingleHistoricalNativePair(mode,Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR"));
             else Run();
             return 0;
         }
@@ -214,6 +216,117 @@ internal static class SnapshotProbe
             "native pair initial historical count: partial="+first.SkippedOccurrences+" conflicts="+first.ConflictCount);
         Console.WriteLine("PASS Windows synthetic two-head active-v3 export: nine actual ambiguous old slots, one terminal consensus, independent one-off; exact SQLite fixture retained");
     }
+    // Exact singleton without a journal baseline: real snapshot/SQLite paths.
+    private static void SingleHistoricalNativePair(string mode,string output)
+    {
+        Check(!String.IsNullOrEmpty(output),"confirmation output required");
+        dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()); Directory.CreateDirectory(dir);
+        AppProfile.Configure(dir); ConfigStore.UseDataDirectory(dir);
+        root=new Cloud{Child=new Cloud()};
+        string path=Path.Combine(dir,"confirm-pair.sqlite");
+        if(mode=="confirm-verify")
+        {
+            File.Copy(Path.Combine(output,"fixture.sqlite"),path);
+            foreach(var f in Directory.GetFiles(Path.Combine(output,"resolved"),"*.json"))
+            {
+                string n=Path.GetFileName(f),raw=File.ReadAllText(f);
+                if(n==ReminderSyncSpace.ObjectName) root.Files.Add(n,raw); else root.Child.Files.Add(n,raw);
+            }
+            var db=new SqliteReminderStore(path); var client=new ReminderSyncClient(db,root);
+            var before=Read(db);
+            var applied=client.Synchronize();
+            Check(applied.SkippedOccurrences==0&&applied.ConflictCount==0&&applied.PendingCount==0,
+                "Windows did not receive actual Android singleton confirmation: "+applied.SkippedOccurrences+"/"+applied.ConflictCount+"/"+applied.PendingCount);
+            CheckSingleConfirmed(db,before);
+            db=new SqliteReminderStore(path); client=new ReminderSyncClient(db,root); applied=client.Synchronize();
+            Check(applied.SkippedOccurrences==0&&applied.ConflictCount==0&&applied.PendingCount==0,"repeat/restart confirmation");
+            CheckSingleConfirmed(db,before);
+            var fresh=Join("confirmed-fresh",false);
+            var freshPass=new ReminderSyncClient(fresh,root).Synchronize();
+            Check(freshPass.SkippedOccurrences==0&&freshPass.ConflictCount==0,"new device re-opened explicit confirmation");
+            CheckSingleConfirmed(fresh,before);
+            Console.WriteLine("PASS Android explicit confirmation received by exact Windows established and newly joined profile; no repeat, no old occurrence or schedule mutation");
+            return;
+        }
+        var anchor=DateTime.Today.AddDays(3).AddHours(9);
+        var doc=new ReminderDocument();
+        doc.Reminders.Add(new ReminderItem{Id="historical-confirm-series",Title="Synthetic books",Repeat="daily",Active=true,
+            ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor)});
+        doc.Reminders.Add(new ReminderItem{Id="historical-confirm-control",Title="Synthetic control",Repeat="once",Active=true,
+            ExplicitlyActive=true,DueLocal=ReminderStore.ToValue(anchor.AddDays(1))});
+        SqliteReminderStore.Create(path,doc);
+        var pc=new SqliteReminderStore(path); var x=new ReminderSyncClient(pc,root);
+        x.ConfirmFirstSync(x.PrepareFirstSync(path+".backup")); x.Synchronize();
+        var peer=Join("historical-confirm-peer",false); var y=new ReminderSyncClient(peer,root);
+        x.Synchronize(); y.Synchronize();
+        x.PrepareInboxActivation(); y.Synchronize(); x.MarkInboxReady(); y.MarkInboxReady(); x.ActivateInbox();
+        y.Synchronize(); x.Synchronize();
+        string space=pc.ReadSyncBinding(); var localState=pc.LoadSnapshots(space); var peerState=peer.LoadSnapshots(space);
+        var action=TerminalAction("historical-confirm-series",DateTime.Today.AddDays(-4).AddHours(9),"skipped");
+        var record=RemoteTerminal(action,200); record.DeviceId="historical-confirm-origin";
+        var heads=root.Child.Files.ToList().Where(pair=>!ReminderSnapshotV2.Decode(space,pair.Key,pair.Value).Control).ToList();
+        Check(heads.Count==2,"two current heads");
+        foreach(var pair in heads)
+        {
+            var old=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+            var updated=ReminderSnapshotV2.Create(space,old.Writer,old.Sequence+1,old.Records.Concat(new[]{record}).ToList());
+            updated.Version=old.Version; updated.Gate=old.Gate;
+            string raw=updated.Encode(),name=updated.Name(raw);
+            root.Child.Files.Remove(pair.Key); root.Child.Files.Add(name,raw);
+            localState.Remove(pair.Key); localState[name]=raw;
+            if(localState["own"]==pair.Key) localState["own"]=name;
+            peerState.Remove(pair.Key); peerState[name]=raw;
+            if(peerState["own"]==pair.Key) peerState["own"]=name;
+        }
+        pc.SaveSnapshots(localState,null); peer.SaveSnapshots(peerState,null);
+        using(var sql=new ReminderSqlConnection(path,2))
+            Check(new ReminderSqlSyncJournal(sql).Current(record.Collection,record.RecordId)==null,"fixture must have no accepted baseline");
+        Directory.CreateDirectory(output);
+        var stage=Path.Combine(output,"unresolved"); Directory.CreateDirectory(stage);
+        foreach(var pair in root.Child.Files) File.WriteAllText(Path.Combine(stage,pair.Key),pair.Value,new System.Text.UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(stage,ReminderSyncSpace.ObjectName),root.Files[ReminderSyncSpace.ObjectName],new System.Text.UTF8Encoding(false));
+        var before=Read(pc); var pass=x.Synchronize();
+        Check(pass.SkippedOccurrences==1&&pass.ConflictCount==1&&pass.PendingCount==0,"singleton should require one explicit historical review");
+        var review=pc.ReadSyncConflicts(true).Single();
+        Check(review.LocalCounter==0&&review.HistoricalVariants!=null&&review.HistoricalVariants.Count==1&&
+            !review.HistoricalVariants[0].Accepted&&review.HistoricalVariants[0].State=="skipped","single actual known option missing");
+        using(var sql=new ReminderSqlConnection(path,2))
+            Check(new ReminderSqlSyncJournal(sql).Current(record.Collection,record.RecordId)==null,"review silently accepted old terminal");
+        pc.CreateSnapshot(Path.Combine(output,"fixture.sqlite"));
+        if(mode=="confirm-export")
+        {
+            Console.WriteLine("PASS singleton excluded legacy recurring slot, no accepted baseline, one explicit terminal option");
+            return;
+        }
+        // A stale displayed document revision must not commit a witness.
+        review.DocumentRevision--;
+        var stale=x.ResolveConflict(review.RecordId,false,review.RemoteObject,review,review.HistoricalVariants[0].ObjectName);
+        Check(stale.Status=="stale"&&pc.PendingChangeCount()==0,"stale review wrote a decision");
+        review=pc.ReadSyncConflicts(true).Single();
+        var resolved=x.ResolveConflict(review.RecordId,false,review.RemoteObject,review,review.HistoricalVariants[0].ObjectName);
+        Check(resolved.Status=="resolved"&&resolved.Pass.SkippedOccurrences==0&&resolved.Pass.PendingCount==0&&
+            resolved.Pass.ConflictCount==0,"explicit singleton did not sync: "+resolved.Status+" "+resolved.Pass.SkippedOccurrences);
+        CheckSingleConfirmed(pc,before);
+        var peerPass=y.Synchronize(); Check(peerPass.SkippedOccurrences==0&&peerPass.ConflictCount==0,"peer did not accept exact terminal witness");
+        CheckSingleConfirmed(peer,before);
+        pc=new SqliteReminderStore(path); x=new ReminderSyncClient(pc,root);
+        pass=x.Synchronize(); Check(pass.SkippedOccurrences==0&&pass.ConflictCount==0&&pass.PendingCount==0,"restart repeated review");
+        CheckSingleConfirmed(pc,before);
+        var fresh=Join("confirmed-fresh",false); var freshPass=new ReminderSyncClient(fresh,root).Synchronize();
+        Check(freshPass.SkippedOccurrences==0&&freshPass.ConflictCount==0,"fresh profile repeated historical review");
+        CheckSingleConfirmed(fresh,before);
+        Console.WriteLine("PASS no-baseline legacy singleton explicit confirmation; stale protection; peer and fresh profile; restart, exact schedule and no old occurrence");
+    }
+
+    private static void CheckSingleConfirmed(SqliteReminderStore db,ReminderDocument before)
+    {
+        var rows=Read(db).Reminders;
+        Check(rows.All(r=>String.IsNullOrEmpty(r.ParentId))&&db.ReadSyncConflicts(true).Count==0,"old slot or review remained");
+        foreach(var old in before.Reminders)
+            Check(rows.Exists(r=>r.Id==old.Id&&r.DueLocal==old.DueLocal&&r.Repeat==old.Repeat&&r.ScheduleEpoch==old.ScheduleEpoch),
+                "current schedule or control changed: "+old.Id);
+    }
+
     private static void Stress(ReminderSnapshotV2 seed)
     {
         var value=seed.Records.First(e=>e.Collection=="reminders");
@@ -1017,6 +1130,23 @@ internal static class SnapshotProbe
         var again=ReminderSnapshotV2.Compact(compact,DateTime.Today,new HashSet<string>());
         Check(compact.Count==again.Count&&compact.Zip(again,(x,y)=>x.SameEnvelope(y)).All(x=>x),"witness compaction not idempotent");
         Console.WriteLine("PASS multi-rival bounded terminal witnesses, strict numeric ancestry, missing proof and compaction restart");
+        // Same-author overwrite and later closed slot cannot discard the one
+        // actual confirmation witness/parent pair.
+        var known=RemoteTerminal(chosen,40); known.DeviceId="same-author";
+        var confirmed=RemoteTerminal(chosen.WithOrigin(known,ReminderStore.ToValue(DateTime.Now)),41); confirmed.DeviceId=known.DeviceId;
+        var equivalent=RemoteTerminal(chosen,42); equivalent.DeviceId=known.DeviceId;
+        var later=RemoteTerminal(TerminalAction(rootRule.Id,old.AddDays(1),"skipped"),43); later.DeviceId=known.DeviceId;
+        var tie=RemoteTerminal(chosen.WithOrigin(known,ReminderStore.ToValue(DateTime.Now)),40); tie.DeviceId="tie";
+        Check(SqliteReminderStore.MatchingTerminalParent(tie,new[]{known,tie})==null&&
+            SqliteReminderStore.MatchingTerminalWitness(equivalent,new[]{equivalent,confirmed})==null,
+            "singleton proof accepted equal clock or missing actual parent");
+        var retained=ReminderSnapshotV2.Compact(new[]{rootEnvelope,known,confirmed,equivalent,later},DateTime.Today,new HashSet<string>());
+        Check(retained.Any(e=>e.SameEnvelope(known))&&retained.Any(e=>e.SameEnvelope(confirmed))&&
+            retained.Any(e=>e.SameEnvelope(equivalent))&&retained.Any(e=>e.SameEnvelope(later))&&
+            SqliteReminderStore.MatchingTerminalWitness(equivalent,retained).SameEnvelope(confirmed),
+            "single confirmation lost after newer equivalent revision or later cycle");
+        var twice=ReminderSnapshotV2.Compact(retained,DateTime.Today,new HashSet<string>());
+        Check(retained.Count==twice.Count&&retained.Zip(twice,(x,y)=>x.SameEnvelope(y)).All(x=>x),"singleton compaction not idempotent");
     }
 
     private static void HistoricalCloudClosures()
@@ -1985,5 +2115,6 @@ internal static class SnapshotProbe
         ExplicitQueuedOccurrenceChoices();
         ExplicitConcurrentSuccessorChoices();
         AndroidManualPeer();
+        SingleHistoricalNativePair("confirm-local",Path.Combine(dir,"single-confirmation-output"));
     }
 }

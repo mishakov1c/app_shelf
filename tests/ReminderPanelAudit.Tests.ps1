@@ -1,4 +1,4 @@
-﻿# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
+# Windows PowerShell 5.1 -STA. Independent package audit: isolated storage, no monitors,
 # startup registry writes, audio, live websites, or production Program.Main.
 param([switch]$OccurrencePair)
 $ErrorActionPreference = 'Stop'
@@ -4735,7 +4735,7 @@ public static partial class IndependentAudit
             var old=DateTime.Today.AddDays(-4).AddHours(9);
             var review=new SqliteReminderStore.ReminderSyncConflictDisplay {Kind="occurrence",RecordId="historical-review",
                 SeriesId="synthetic-root",Title="Проверить документы",Original=ReminderStore.ToValue(old),OutdatedSlot=true,
-                LocalState="skipped",RemoteState="snoozed",LocalDevice="fixture-local",Device="fixture-cloud",
+                LocalState="skipped",RemoteState="snoozed",LocalDevice="fixture-local",LocalCounter=42,Device="fixture-cloud",
                 HistoricalVariants=new List<SqliteReminderStore.HistoricalVariant> {
                     new SqliteReminderStore.HistoricalVariant{ObjectName="synthetic-accepted",State="skipped",Accepted=true},
                     new SqliteReminderStore.HistoricalVariant{ObjectName="synthetic-snoozed",State="snoozed",Effective=ReminderStore.ToValue(old.AddMinutes(30))},
@@ -4744,7 +4744,12 @@ public static partial class IndependentAudit
             var diagnostic=new SqliteReminderStore.ReminderSyncConflictDisplay {Kind="diagnostic",RecordId="diagnostic",
                 Title="Забрать посылку",Original=ReminderStore.ToValue(old.AddHours(1)),RemoteState="skipped",
                 DiagnosticReason="unproved-history"};
-            var listing=new List<SqliteReminderStore.ReminderSyncConflictDisplay>{review,diagnostic};
+            var single=new SqliteReminderStore.ReminderSyncConflictDisplay {Kind="occurrence",RecordId="single-known",
+                SeriesId="synthetic-root",Title="Продать книги",Original=ReminderStore.ToValue(old.AddHours(2)),OutdatedSlot=true,
+                RemoteState="skipped",LocalCounter=0,HistoricalVariants=new List<SqliteReminderStore.HistoricalVariant> {
+                    new SqliteReminderStore.HistoricalVariant{ObjectName="synthetic-known",State="skipped",Accepted=false}
+                }};
+            var listing=new List<SqliteReminderStore.ReminderSyncConflictDisplay>{review,diagnostic,single};
             typeof(MainWindow).GetField("_reminderSyncConflictRows",Private).SetValue(w,listing);
             string path=Environment.GetEnvironmentVariable("APPSHELF_INBOX_CI_IMAGES");
             foreach(bool dark in new[]{true,false})
@@ -4755,7 +4760,7 @@ public static partial class IndependentAudit
                     "Historical review must present all three real variants with no preselection");
                 Assert(HasTitle(dialog,review.Title)&&Controls<TextBlock>(dialog).Any(x=>x.Text.Contains("Текущее расписание не изменится")),
                     "Historical review lacks affected title or schedule preservation explanation");
-                Assert(Controls<ComboBox>(dialog).Single().Items.Count==2,"Missing current unmatched diagnostic");
+                Assert(Controls<ComboBox>(dialog).Single().Items.Count==3,"Missing current unmatched diagnostic or single known action");
                 if(!String.IsNullOrEmpty(path))
                 {
                     Directory.CreateDirectory(path);
@@ -4769,6 +4774,15 @@ public static partial class IndependentAudit
                     "Unproved action diagnostic must not permit invented resolution");
                 if(!String.IsNullOrEmpty(path))
                     NativeConflictPicture(dialog,path,"sync-unmatched-detail-"+(dark?"dark":"light"));
+                Controls<ComboBox>(dialog).Single().SelectedIndex=2;Drain();
+                choices=Controls<RadioButton>(dialog);
+                Assert(choices.Count==1&&choices[0].IsChecked!=true&&!Button(dialog,"Применить").IsEnabled&&
+                    HasTitle(dialog,single.Title)&&Controls<TextBlock>(dialog).Any(x=>x.Text.Contains("Подтвердите его")),
+                    "Single known terminal must present an explicit choice before Apply");
+                choices[0].IsChecked=true;Drain();
+                Assert(Button(dialog,"Применить").IsEnabled,"Single known terminal confirmation not actionable");
+                if(!String.IsNullOrEmpty(path))
+                    NativeConflictPicture(dialog,path,"sync-single-known-confirm-"+(dark?"dark":"light"));
                 dialog.Close();dialog=null;Drain();
             }
         }

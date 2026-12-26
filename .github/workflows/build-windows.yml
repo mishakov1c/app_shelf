@@ -36,15 +36,16 @@ jobs:
             "APPSHELF_APPEARANCE_EXE_SHA256=$digest" >> $env:GITHUB_ENV
             Write-Host "AppShelf candidate: $version, $($executable.Length) bytes, SHA-256 $digest"
           }
-          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win')) {
+          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win','fix/rem002-partial-confirm-win')) {
             $version = $executable.VersionInfo.ProductVersion
-            $expectedInboxVersion = if ($env:GITHUB_REF_NAME -in @('prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win')) { '2.42.0' } elseif ($env:GITHUB_REF_NAME -eq 'fix/rem002-explicit-conflict-beta3') { '2.42.0-beta.3' } else { '2.42.0-beta.2' }
+            $expectedInboxVersion = if ($env:GITHUB_REF_NAME -in @('prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win','fix/rem002-partial-confirm-win')) { '2.42.0' } elseif ($env:GITHUB_REF_NAME -eq 'fix/rem002-explicit-conflict-beta3') { '2.42.0-beta.3' } else { '2.42.0-beta.2' }
             if ($env:GITHUB_REF_NAME -eq 'feature/rem001-compact-pc-ed-20261225') { $expectedInboxVersion = '2.43.0-beta.1' }
             if ($env:GITHUB_REF_NAME -eq 'fix/rem002-terminal-history-coverage-win') { $expectedInboxVersion = '2.43.0-beta.2' }
             if ($env:GITHUB_REF_NAME -eq 'fix/rem002-series-to-inbox-win') { $expectedInboxVersion = '2.43.0-beta.3' }
             if ($env:GITHUB_REF_NAME -eq 'prepare/rem002-compact-stable-win') { $expectedInboxVersion = '2.43.0' }
             if ($env:GITHUB_REF_NAME -eq 'feature/pw010-media-integrated-win') { $expectedInboxVersion = '2.44.0-beta.1' }
             if ($env:GITHUB_REF_NAME -eq 'fix/rem002-partial-sync-win') { $expectedInboxVersion = '2.44.0-beta.2' }
+            if ($env:GITHUB_REF_NAME -eq 'fix/rem002-partial-confirm-win') { $expectedInboxVersion = '2.44.0-beta.3' }
             if ($version -ne $expectedInboxVersion) { throw "Unexpected Inbox beta candidate version: $version" }
             $digest = (Get-FileHash -LiteralPath $executable.FullName -Algorithm SHA256).Hash
             "APPSHELF_APPEARANCE_EXE_SHA256=$digest" >> $env:GITHUB_ENV
@@ -52,7 +53,7 @@ jobs:
           }
 
       - name: Test PW010 private media transport and offline QR first
-        if: (github.ref_name == 'feature/pw010-media-pc' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win')
+        if: (github.ref_name == 'feature/pw010-media-pc' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win' || github.ref_name == 'fix/rem002-partial-confirm-win')
         shell: powershell
         run: |
           & powershell.exe -NoProfile -STA -File tests\MediaPcRemote.Tests.ps1
@@ -143,10 +144,10 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'feature/remove-appshelf-acrylic')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate', 'feature/rem001-week-ed', 'feature/rem001-week-beta2-ed', 'fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate', 'feature/rem001-week-ed', 'feature/rem001-week-beta2-ed', 'fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win','fix/rem002-partial-confirm-win')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win','fix/rem002-partial-confirm-win')) {
             $env:APPSHELF_INBOX_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-inbox-images'
           }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -168,7 +169,7 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('fix/reminder-selected-day-skip', 'feature/reminders-integrated-20261218', 'codex/as-048-occurrences', 'codex/as-048-pair')) {
             $env:APPSHELF_REMINDER_SELECTED_DAY_CI = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-selected-day'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/pw010-media-pc','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/pw010-media-pc','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win','fix/rem002-partial-confirm-win')) {
             $env:APPSHELF_PW010_UI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-pw010-ui'
           }
           $env:APPSHELF_DISPLAY_SHOTS = Join-Path $env:RUNNER_TEMP 'appshelf-display-modes'
@@ -184,7 +185,7 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
-          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win','prepare/rem001-week-beta1','feature/rem001-week-beta2-ed','feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win')) {
+          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win','prepare/rem001-week-beta1','feature/rem001-week-beta2-ed','feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win','fix/rem002-partial-confirm-win')) {
             $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today'
             $tests = @($tests | Sort-Object @{ Expression = {
               switch ($_.Name) {
@@ -195,7 +196,7 @@ jobs:
               }
             } }, Name)
           }
-          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win')) {
+          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win','feature/pw010-media-integrated-win','fix/rem002-partial-sync-win','fix/rem002-partial-confirm-win')) {
             # Fail fast on the affected snapshot regression without changing suite membership.
             $tests = @($tests | Sort-Object @{ Expression = { if ($_.Name -eq 'ReminderSnapshot.Tests.ps1') { 0 } else { 1 } } }, Name)
           }
@@ -426,7 +427,7 @@ jobs:
 
       - name: Verify Inbox shared golden wire fixtures and isolated two-device exchange
         if: >-
-          ${{ (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win' || github.ref_name == 'fix/rem002-partial-confirm-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: powershell
         run: |
           & tests\rem002-golden\InboxGoldenProbe.ps1 -Repo $PWD.Path -Simulation
@@ -434,7 +435,7 @@ jobs:
 
       - name: Upload PW010 synthetic WPF pairing screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/pw010-media-pc' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/pw010-media-pc' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win' || github.ref_name == 'fix/rem002-partial-confirm-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-PW010-WPF-${{ github.sha }}
@@ -444,7 +445,7 @@ jobs:
 
       - name: Upload Inbox WPF synthetic screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/rem002-inbox-win-ed' || github.ref_name == 'fix/rem002-historical-queue-beta2' || github.ref_name == 'fix/rem002-historical-cloud-closures' || github.ref_name == 'fix/rem002-anti-idle-footer' || github.ref_name == 'fix/rem002-explicit-conflict-beta3' || github.ref_name == 'prepare/rem002-inbox-stable-win' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win' || github.ref_name == 'fix/rem002-partial-confirm-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-Inbox-WPF-${{ github.sha }}
@@ -575,7 +576,7 @@ jobs:
 
       - name: Upload synthetic WPF reminder widget screenshots
         if: >-
-          ${{ !cancelled() && (github.ref_name == 'feature/appshelf-beta4-aggregate' || github.ref_name == 'feature/reminder-widget-single-line' || github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+          ${{ !cancelled() && (github.ref_name == 'feature/appshelf-beta4-aggregate' || github.ref_name == 'feature/reminder-widget-single-line' || github.ref_name == 'feature/appshelf-beta5-aggregate' || github.ref_name == 'fix/rem001-compact-defects' || github.ref_name == 'feature/rem001-compact-pc-ed-20261225' || github.ref_name == 'fix/rem002-terminal-history-coverage-win' || github.ref_name == 'fix/rem002-series-to-inbox-win' || github.ref_name == 'prepare/rem002-compact-stable-win' || github.ref_name == 'feature/pw010-media-integrated-win' || github.ref_name == 'fix/rem002-partial-sync-win' || github.ref_name == 'fix/rem002-partial-confirm-win') && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-reminder-widget-WPF-${{ github.sha }}

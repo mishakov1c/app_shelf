@@ -2153,6 +2153,8 @@ namespace AppShelf
                 return reason+" "+UiLanguage.T("Данные сохранены, остальные записи продолжают обмен. Сначала выполните обмен на устройстве, где это действие или расписание уже было принято, затем повторите проверку здесь. Если появятся подтверждённые варианты, их можно будет выбрать.",
                     "Data is retained; other records keep syncing. First sync the device that already accepted this action or schedule, then retry here. If verified versions become available, you can choose between them.");
             }
+            if(row.HistoricalVariants!=null&&row.HistoricalVariants.Count==1&&row.LocalCounter==0)
+                return UiLanguage.T("Старое срабатывание больше не входит в расписание. Известно одно закрытое состояние. Подтвердите его; текущее расписание не изменится.","This old occurrence no longer belongs to the schedule. One closed state is known. Confirm it; the current schedule will not change.");
             if(row.HistoricalVariants!=null)
                 return UiLanguage.T("Старое срабатывание больше не входит в расписание, но в облаке остались разные варианты. Выберите, какой сохранить. Текущее расписание не изменится. Выбранный открытый вариант станет отдельным делом; остальные старые варианты будут закрыты.",
                     "This old occurrence no longer belongs to the schedule, but different versions remain in the cloud. Choose which one to keep. The current schedule will not change. An open version becomes a separate reminder; the other old versions will be closed.");
@@ -9296,7 +9298,9 @@ namespace AppShelf
                 var card=new Border{BorderThickness=new Thickness(1),BorderBrush=palette.Line,Background=palette.Surface,
                     CornerRadius=new CornerRadius(7),Padding=new Thickness(10,7,10,7),Margin=new Thickness(0,0,0,7)};
                 var content=new StackPanel(); card.Child=content; choices.Children.Add(card);
-                string label=variant.Accepted?UiLanguage.T("Сохранить принятое состояние","Keep accepted state"):
+                string label=selected.HistoricalVariants.Count==1&&selected.LocalCounter==0
+                    ?UiLanguage.T("Подтвердить известное действие","Confirm known action"):
+                    variant.Accepted?UiLanguage.T("Сохранить принятое состояние","Keep accepted state"):
                     UiLanguage.T("Вариант из облака ","Cloud version ")+index.ToString(CultureInfo.InvariantCulture);
                 var radio=new RadioButton {Content=label,GroupName=radioGroup,Foreground=palette.Text,FontWeight=FontWeights.SemiBold,
                     FontSize=14,MinHeight=26,VerticalContentAlignment=VerticalAlignment.Center};
