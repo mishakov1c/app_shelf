@@ -1,0 +1,37 @@
+name: Exact single known legacy closure fast Windows native and UI
+on:
+  push:
+    branches: [verify/rem002-single-confirm-fast-win]
+    paths: ['.github/workflows/rem002-single-confirm-fast.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 'f8a6216a3b3990a26fe9861ca2b68fe7351d1008'
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Actual singleton explicit confirmation and peer/fresh native replay
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -ne 'f8a6216a3b3990a26fe9861ca2b68fe7351d1008') { throw 'Wrong Windows source' }
+          $env:HISTORICAL_OCCURRENCE_PAIR=Join-Path $env:RUNNER_TEMP 'confirmed-local'
+          $env:HISTORICAL_OCCURRENCE_PAIR_MODE='confirm-local'
+          & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
+          if ($LASTEXITCODE) { throw 'Native Windows local confirmation failed' }
+      - name: Actual native WPF dialog evidence
+        shell: powershell
+        run: |
+          $env:APPSHELF_INBOX_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'single-confirm-ui'
+          & powershell.exe -NoProfile -STA -File tests\ReminderPanelAudit.Tests.ps1
+          if ($LASTEXITCODE) { throw 'WPF confirmation failed' }
+          foreach ($x in @('dark','light')) { if (-not (Test-Path (Join-Path $env:APPSHELF_INBOX_CI_IMAGES ('sync-single-known-confirm-'+$x+'-native.png')))) { throw 'Missing original confirmation image' } }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: exact-single-confirm-WPF
+          path: '${{ runner.temp }}/single-confirm-ui/sync-single-known-confirm-*-native.png'
+          if-no-files-found: error
