@@ -1037,7 +1037,27 @@ public static class Package6Tests
             Seed("compact",0);var config=Load();config.MusicEnabled=true;ConfigStore.Save(config);
             var manager=new FakeMediaManager{Session=new FakeSession()};
             var w=OpenWithMusic(manager.Open);
-            try { Call(w,"ShowMediaPcSettings",w);Drain(); }
+            try {
+                settings=delegate(Window dialog) {
+                    dialog.Width=850; dialog.Height=650; Drain();
+                    Click(Section(dialog,"SettingsNav:devices"));
+                    var deviceSection=Body(dialog,"devices");
+                    Assert(deviceSection.IsVisible&&System.Windows.Automation.AutomationProperties.GetName(Section(dialog,"devices"))=="Связь с устройствами",
+                        "PW010 separate device connections Settings entry missing");
+                    var entries=Controls<Button>(dialog).FindAll(b=>Object.Equals(b.Tag,"MediaPcSettingsEntry"));
+                    Assert(entries.Count==1&&entries[0].IsVisible&&Convert.ToString(entries[0].Content)=="Медиа ПК с часов"&&
+                        Controls<Button>(deviceSection).Contains(entries[0])&&
+                        !Controls<Button>(Body(dialog,"appearance-panel")).Any(b=>Object.Equals(b.Tag,"MediaPcSettingsEntry")),
+                        "PW010 duplicate or old bottom panel media entry");
+                    Assert(Controls<CheckBox>(Body(dialog,"appearance-panel")).Any(c=>Object.Equals(c.Tag,"MusicModule")&&c.IsChecked==true),
+                        "PW010 ordinary Windows music toggle moved or changed");
+                    CaptureMediaPc(dialog,"pw010-device-settings-entry");
+                    Click(entries[0]); Drain();
+                    Click(ButtonNamed(dialog,"Отмена"));
+                };
+                Call(w,"ShowSettings");Drain();
+                Assert(Load().MusicEnabled,"Visiting device connections changed music preference");
+            }
             finally {w.Close();Drain();}
         });
     }
@@ -4252,7 +4272,7 @@ public static class Package6Tests
                 UiLanguage.BeginSession("ru-RU", "ru-RU");
             }
         });
-        Case("AS-003: one draft across eight destinations, compact layout and historical routes", delegate {
+        Case("AS-003: one draft across nine destinations, compact layout and historical routes", delegate {
             Seed("normal", 1);
             AppConfig config = Load();
             config.SettingsLastSection = "language";
@@ -4264,7 +4284,7 @@ public static class Package6Tests
             try {
                 settings = delegate(Window d) {
                     d.Width = 850; d.Height = 650; Drain();
-                    string[] pages = { "windows", "appearance", "weather", "time", "sync", "collections", "updates", "data" };
+                    string[] pages = { "windows", "appearance", "weather", "time", "sync", "devices", "collections", "updates", "data" };
                     var nav = Controls<StackPanel>(d).Find(p => Object.Equals(p.Tag, "SettingsNavigation"));
                     Assert(nav != null && nav.IsVisible && Controls<Button>(nav).Count == pages.Length &&
                         Body(d, "windows").IsVisible, "Old language route did not open the wide startup page");

@@ -12684,8 +12684,8 @@ namespace AppShelf
             Dictionary<string, Border> sections, Dictionary<string, Border> headers,
             Action<string> select, TextBlock title, TextBlock hint, Button expandAll, Button collapseAll)
         {
-            string[] keys = { "windows", "appearance", "weather", "time", "sync", "collections", "updates", "data" };
-            string[] icons = { "app-window", "layout-dashboard", "cloud-sun", "timer", "cloud", "puzzle", "refresh-cw", "archive" };
+            string[] keys = { "windows", "appearance", "weather", "time", "sync", "devices", "collections", "updates", "data" };
+            string[] icons = { "app-window", "layout-dashboard", "cloud-sun", "timer", "cloud", "link", "puzzle", "refresh-cw", "archive" };
             StackPanel rail = new StackPanel { Width = 225, HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(14, 20, 0, 0), Tag = "SettingsNavigation" };
             TextBlock caption = Text(UiLanguage.T("Настройки", "Settings"), 20, WhiteBrush);
@@ -12822,9 +12822,9 @@ namespace AppShelf
             layout.Children.Add(musicModule);
             Button remoteMedia = ActionButton(UiLanguage.T("Медиа ПК с часов", "PC media from watch"), false);
             remoteMedia.Tag = "MediaPcSettingsEntry";
+            remoteMedia.HorizontalAlignment = HorizontalAlignment.Left;
             remoteMedia.Margin = new Thickness(0, 0, 0, 8);
             remoteMedia.Click += delegate { ShowMediaPcSettings(dialog); };
-            layout.Children.Add(remoteMedia);
             // Retain a style donor for the other settings selectors, not a visible mode selector.
             ComboBox panelMode = new ComboBox();
             TextBlock favoritesLabel = Text(UiLanguage.T("Индикаторы (галочка — показывать):", "Indicators (checked — visible):"), 12, MutedBrush);
@@ -13739,6 +13739,8 @@ namespace AppShelf
                 sections, arrows, headers, toggleSection);
             AddSettingsSection(accordionRows, "sync", UiLanguage.T("Синхронизация", "Synchronization"),
                 new UIElement[] { SyncSettings(dialog) }, sections, arrows, headers, toggleSection);
+            AddSettingsSection(accordionRows, "devices", UiLanguage.T("Связь с устройствами", "Device connections"),
+                new UIElement[] { remoteMedia }, sections, arrows, headers, toggleSection);
             Button pluginSettings = ActionButton(UiLanguage.T("Управление плагинами…", "Manage plugins…"), true);
             pluginSettings.Click += delegate { ShowPluginManager(dialog); };
             pluginSettings.HorizontalAlignment = HorizontalAlignment.Left;
