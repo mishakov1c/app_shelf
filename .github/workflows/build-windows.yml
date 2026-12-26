@@ -36,12 +36,13 @@ jobs:
             "APPSHELF_APPEARANCE_EXE_SHA256=$digest" >> $env:GITHUB_ENV
             Write-Host "AppShelf candidate: $version, $($executable.Length) bytes, SHA-256 $digest"
           }
-          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win')) {
+          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win')) {
             $version = $executable.VersionInfo.ProductVersion
-            $expectedInboxVersion = if ($env:GITHUB_REF_NAME -in @('prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win')) { '2.42.0' } elseif ($env:GITHUB_REF_NAME -eq 'fix/rem002-explicit-conflict-beta3') { '2.42.0-beta.3' } else { '2.42.0-beta.2' }
+            $expectedInboxVersion = if ($env:GITHUB_REF_NAME -in @('prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win')) { '2.42.0' } elseif ($env:GITHUB_REF_NAME -eq 'fix/rem002-explicit-conflict-beta3') { '2.42.0-beta.3' } else { '2.42.0-beta.2' }
             if ($env:GITHUB_REF_NAME -eq 'feature/rem001-compact-pc-ed-20261225') { $expectedInboxVersion = '2.43.0-beta.1' }
             if ($env:GITHUB_REF_NAME -eq 'fix/rem002-terminal-history-coverage-win') { $expectedInboxVersion = '2.43.0-beta.2' }
             if ($env:GITHUB_REF_NAME -eq 'fix/rem002-series-to-inbox-win') { $expectedInboxVersion = '2.43.0-beta.3' }
+            if ($env:GITHUB_REF_NAME -eq 'prepare/rem002-compact-stable-win') { $expectedInboxVersion = '2.43.0' }
             if ($version -ne $expectedInboxVersion) { throw "Unexpected Inbox beta candidate version: $version" }
             $digest = (Get-FileHash -LiteralPath $executable.FullName -Algorithm SHA256).Hash
             "APPSHELF_APPEARANCE_EXE_SHA256=$digest" >> $env:GITHUB_ENV
@@ -133,10 +134,10 @@ jobs:
           if ($env:GITHUB_REF_NAME -in @('feature/floating-local-views', 'feature/appshell-beta6-candidate', 'feature/appshell-beta7-appearance-aggregate', 'feature/appshell-after-beta8-reminders', 'feature/remove-appshelf-acrylic')) {
             $env:APPSHELF_FLOATING_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-floating-views'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate', 'feature/rem001-week-ed', 'feature/rem001-week-beta2-ed', 'fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/appshelf-beta4-aggregate', 'feature/reminder-widget-single-line', 'feature/appshelf-beta5-aggregate', 'feature/rem001-week-ed', 'feature/rem001-week-beta2-ed', 'fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win')) {
             $env:APPSHELF_WIDGET_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-reminder-widget-images'
           }
-          if ($env:GITHUB_REF_NAME -in @('feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win')) {
+          if ($env:GITHUB_REF_NAME -in @('feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win')) {
             $env:APPSHELF_INBOX_CI_IMAGES = Join-Path $env:RUNNER_TEMP 'appshelf-inbox-images'
           }
           $exe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -171,7 +172,7 @@ jobs:
           }
           $tests = @(Get-ChildItem -LiteralPath tests -Filter '*.Tests.ps1' | Sort-Object Name)
           if ($tests.Count -lt 15) { throw "Expected at least 15 regression test files" }
-          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win','prepare/rem001-week-beta1','feature/rem001-week-beta2-ed','feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win')) {
+          if ($env:GITHUB_REF_NAME -in @('codex/rem001-today','codex/rem001-beta2','feature/rem001-week-ed','fix/rem001-hide-empty-overdue-win','prepare/rem001-week-beta1','feature/rem001-week-beta2-ed','feature/rem002-inbox-win-ed','fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win')) {
             $env:APPSHELF_TODAY_IMAGES = Join-Path $env:RUNNER_TEMP 'rem001-today'
             $tests = @($tests | Sort-Object @{ Expression = {
               switch ($_.Name) {
@@ -182,7 +183,7 @@ jobs:
               }
             } }, Name)
           }
-          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win')) {
+          if ($env:GITHUB_REF_NAME -in @('fix/rem002-historical-queue-beta2','fix/rem002-historical-cloud-closures','fix/rem002-anti-idle-footer','fix/rem002-explicit-conflict-beta3','prepare/rem002-inbox-stable-win','fix/rem001-compact-defects','feature/rem001-compact-pc-ed-20261225','fix/rem002-terminal-history-coverage-win','fix/rem002-series-to-inbox-win','prepare/rem002-compact-stable-win')) {
             # Fail fast on the affected snapshot regression without changing suite membership.
             $tests = @($tests | Sort-Object @{ Expression = { if ($_.Name -eq 'ReminderSnapshot.Tests.ps1') { 0 } else { 1 } } }, Name)
           }
