@@ -12,13 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 'f8a6216a3b3990a26fe9861ca2b68fe7351d1008'
+          ref: 'cdbb98300b0f8363cc6ee18eb4c6609bd1d121d3'
           fetch-depth: 0
           persist-credentials: false
       - name: Actual singleton explicit confirmation and peer/fresh native replay
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -ne 'f8a6216a3b3990a26fe9861ca2b68fe7351d1008') { throw 'Wrong Windows source' }
+          if ((git rev-parse HEAD) -ne 'cdbb98300b0f8363cc6ee18eb4c6609bd1d121d3') { throw 'Wrong Windows source' }
           $env:HISTORICAL_OCCURRENCE_PAIR=Join-Path $env:RUNNER_TEMP 'confirmed-local'
           $env:HISTORICAL_OCCURRENCE_PAIR_MODE='confirm-local'
           & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
