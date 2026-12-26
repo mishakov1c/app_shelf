@@ -1,0 +1,30 @@
+name: REM-002 exact missed Inbox transition baseline
+on:
+  push:
+    branches: [verify/rem002-series-inbox-missed-20261226]
+    paths: ['.github/workflows/rem002-series-inbox-missed.yml','tests/rem002-series-pair/**']
+permissions:
+  contents: read
+jobs:
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: verification
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: mishakov1c/app_shelf
+          ref: '4d83ed615c2965691f0ef7887c23885db241df28'
+          path: pc
+          persist-credentials: false
+      - name: Reproduce missed intermediate Inbox on exact first causal candidate
+        shell: powershell
+        env:
+          SERIES_INBOX_PAIR: ${{ runner.temp }}/series-inbox-pair
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git -C pc rev-parse HEAD) -ne '4d83ed615c2965691f0ef7887c23885db241df28') { throw 'wrong exact candidate' }
+          & powershell.exe -NoProfile -STA -File verification/tests/rem002-series-pair/SeriesInboxWireProbe.ps1 -Repo (Join-Path $pwd 'pc') -Mode export
+          if($LASTEXITCODE -ne 0){throw 'missed intermediate baseline did not converge'}
