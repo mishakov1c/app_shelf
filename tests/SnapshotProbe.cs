@@ -280,7 +280,11 @@ internal static class SnapshotProbe
         }
         pc.SaveSnapshots(localState,null); peer.SaveSnapshots(peerState,null);
         using(var sql=new ReminderSqlConnection(path,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;");
             Check(new ReminderSqlSyncJournal(sql).Current(record.Collection,record.RecordId)==null,"fixture must have no accepted baseline");
+            sql.Exec("COMMIT;");
+        }
         Directory.CreateDirectory(output);
         var stage=Path.Combine(output,"unresolved"); Directory.CreateDirectory(stage);
         foreach(var pair in root.Child.Files) File.WriteAllText(Path.Combine(stage,pair.Key),pair.Value,new System.Text.UTF8Encoding(false));
@@ -291,7 +295,11 @@ internal static class SnapshotProbe
         Check(review.LocalCounter==0&&review.HistoricalVariants!=null&&review.HistoricalVariants.Count==1&&
             !review.HistoricalVariants[0].Accepted&&review.HistoricalVariants[0].State=="skipped","single actual known option missing");
         using(var sql=new ReminderSqlConnection(path,2))
+        {
+            sql.Exec("BEGIN IMMEDIATE;");
             Check(new ReminderSqlSyncJournal(sql).Current(record.Collection,record.RecordId)==null,"review silently accepted old terminal");
+            sql.Exec("COMMIT;");
+        }
         pc.CreateSnapshot(Path.Combine(output,"fixture.sqlite"));
         if(mode=="confirm-export")
         {
