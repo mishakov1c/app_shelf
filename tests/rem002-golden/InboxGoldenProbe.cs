@@ -257,6 +257,9 @@ internal static class InboxGoldenProbe
         views.Observe("new-author",new ReminderSyncEnvelope{Collection="reminders",RecordId="unrelated",DeviceId="old-author",Counter=99,SchemaVersion=2,Payload=prior.Payload});
         Check(!views.CausallyReplacesSchedule(prior,incoming),"unrelated Lamport observation accepted as causal proof");
         views.Observe("new-author",prior);
+        views.Observe("z-author",prior);
+        Check(!views.CausallyReplacesSchedule(prior,make("z-author",10)),
+            "observed equal numeric Lamport counter tie incorrectly accepted");
         Check(views.CausallyReplacesSchedule(prior,incoming)&&
             views.CausallyReplacesSchedule(prior,make("old-author",11))&&
             !views.CausallyReplacesSchedule(prior,make("old-author",9)),"exact same-series schedule proof failed");

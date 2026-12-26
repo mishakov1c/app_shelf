@@ -894,7 +894,9 @@ namespace AppShelf
                 var oldRule=ReminderSyncPayload.DecodeSeries(previous);
                 var newRule=ReminderSyncPayload.DecodeSeries(next);
                 string old=Revisions(previous,oldRule)[1], fresh=Revisions(next,newRule)[1];
-                return Compare(fresh,old)>0&&(Author(fresh)==Author(old)||Knows(Author(fresh),previous.RecordId,old));
+                // The same numeric counter with a different author is a
+                // concurrent tie, not an observed-then-written Lamport edit.
+                return Counter(fresh)>Counter(old)&&(Author(fresh)==Author(old)||Knows(Author(fresh),previous.RecordId,old));
             }
 
             internal int Competing(string writer,ReminderSyncEnvelope local,ReminderSyncEnvelope peer,string[] origin)
