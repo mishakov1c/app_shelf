@@ -4425,7 +4425,11 @@ public static partial class IndependentAudit
         AssertInboxMenuIcon(menu);
         int confirmations=0;
         string path=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
-        if(!String.IsNullOrEmpty(path)&&confirm)PictureReminderPopup(w,menu,path,"reminder-widget-series-inbox-menu");
+        if(!String.IsNullOrEmpty(path)&&confirm)
+        {
+            Directory.CreateDirectory(path);
+            PictureReminderPopup(w,menu,path,"reminder-widget-series-inbox-menu");
+        }
         menu.IsOpen=false;Drain();
         modal=delegate(Window d) {
             confirmations++;

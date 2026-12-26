@@ -133,7 +133,51 @@ internal static class InboxGoldenProbe
             SyncAnchorLocal=ReminderStore.ToValue(anchor),Kind="scheduled",ScheduleEpoch=epoch,
             Active=true,ExplicitlyActive=true,TaskCompleted=false};
     }
-    private static void SeriesInboxSimulation(SqliteReminderStore a,SqliteReminderStore b,ReminderSyncClient x,ReminderSyncClient y) {
+    private static void GuardAmbiguousSeries(string databasePath,SqliteReminderStore local,string id) {
+        using(var db=new ReminderSqlConnection(databasePath,1)) {
+            db.Exec("BEGIN;");
+            var journal=new ReminderSqlSyncJournal(db);
+            var previous=journal.Current("reminders",id);
+            var old=ReminderSyncPayload.DecodeSeries(previous);
+            var candidate=ReminderSyncSeries.Project(new ReminderItem{Id=id,Title=old.Title,Kind="inbox",Repeat="once",
+                ScheduleEpoch="00000000-0000-4000-8000-000000000032",InboxRank="2048",Active=false,ExplicitlyActive=true,TaskCompleted=false});
+            var next=new ReminderSyncEnvelope{Collection="reminders",RecordId=id,DeviceId=previous.DeviceId,
+                Counter=previous.Counter+1,SchemaVersion=2,Payload=candidate.Encode()};
+            next.Payload=ReminderFieldMerge.Stamp(next,previous,true);
+            var views=new ReminderFieldMerge.Views {VerifiedActiveInboxInventory=true};
+            var method=typeof(SqliteReminderStore).GetMethod("CanAdoptExplicitSeriesInbox",BindingFlags.NonPublic|BindingFlags.Static);
+            Check(method!=null,"receiver proof missing");
+            Func<ReminderDocument,List<ReminderSyncEnvelope>,bool> accepts=(doc,queue)=>(bool)method.Invoke(null,new object[]{doc,journal,previous,next,views,queue});
+            var empty=new List<ReminderSyncEnvelope>();
+            var clean=Read(local);
+            Check(accepts(clean,empty),"confirmed causal exact prior schedule not accepted in predicate fixture");
+            var finalRule=ReminderSyncSeries.Project(new ReminderItem{Id=id,Title=old.Title,Kind="scheduled",Repeat="once",
+                DueLocal="2035-02-12T09:00:00",ScheduleEpoch="00000000-0000-4000-8000-000000000033",Active=true,ExplicitlyActive=true,TaskCompleted=false});
+            var final=new ReminderSyncEnvelope{Collection="reminders",RecordId=id,DeviceId=previous.DeviceId,
+                Counter=previous.Counter+2,SchemaVersion=2,Payload=finalRule.Encode()};
+            final.Payload=ReminderFieldMerge.Stamp(final,previous,true);
+            Check((bool)method.Invoke(null,new object[]{clean,journal,previous,final,views,empty}),
+                "causally confirmed fresh one-off after missed intermediate not accepted");
+            finalRule.ScheduleEpoch=old.ScheduleEpoch;finalRule.FieldRevisions=null;
+            final.Payload=finalRule.Encode();final.Payload=ReminderFieldMerge.Stamp(final,previous,true);
+            Check(!(bool)method.Invoke(null,new object[]{clean,journal,previous,final,views,empty}),
+                "ordinary same-epoch change accepted by cancellation guard");
+            views.VerifiedActiveInboxInventory=false;
+            Check(!accepts(clean,empty),"unverified active gate accepted");views.VerifiedActiveInboxInventory=true;
+            foreach(string variation in new[]{"root-local","root-restore","child-local","child-restore","child-other-epoch"}) {
+                var copy=clean.Stage();int index=copy.Reminders.FindIndex(r=>variation.StartsWith("root")?r.Id==id:r.ParentId==id);
+                var row=copy.Reminders[index].Copy();copy.Reminders[index]=row;
+                if(variation.EndsWith("-local"))row.SyncLocalOnly=true;
+                else if(variation.EndsWith("-restore"))row.AwaitingRestoreCheck=true;
+                else row.ScheduleEpoch="00000000-0000-4000-8000-000000000049";
+                Check(!accepts(copy,empty),"ambiguity accepted: "+variation);
+            }
+            Check(!accepts(clean,new List<ReminderSyncEnvelope>{previous}),"pending root edit bypassed verified cancellation protection");
+            Console.WriteLine("PASS exact receiver fail-closed local-only/restore, mismatched child epoch, pending root and unverified active gate");
+            db.Exec("ROLLBACK;");
+        }
+    }
+    private static void SeriesInboxSimulation(SqliteReminderStore a,SqliteReminderStore b,ReminderSyncClient x,ReminderSyncClient y,string dir) {
         const string id="series-inbox-pair",controlId="series-inbox-control",title="Зарядка";
         const string oldEpoch="00000000-0000-4000-8000-000000000031",
             inboxEpoch="00000000-0000-4000-8000-000000000032",onceEpoch="00000000-0000-4000-8000-000000000033";
@@ -151,6 +195,7 @@ internal static class InboxGoldenProbe
             DueLocal=ReminderStore.ToValue(day.AddDays(20).AddHours(9))}});
         a.Save(doc);x.Synchronize();y.Synchronize();
         var peerBefore=Read(b);Check(peerBefore.Reminders.Count(r=>r.ParentId==id)==2,"peer did not materialize old moved/snoozed children");
+        GuardAmbiguousSeries(Path.Combine(dir,"b.sqlite"),b,id);
         // B edits an old moved occurrence offline. A sees only its prior
         // confirmed series and replaces the root with fresh Inbox epoch.
         var edited=peerBefore.Reminders.Single(r=>r.Id==moved.Id);
@@ -218,6 +263,54 @@ internal static class InboxGoldenProbe
         Console.WriteLine("PASS Inbox schedule cancellation requires strictly newer causal same-series schedule stamp");
     }
 
+    private static void MissedIntermediateSimulation(string basePath,bool ordinarySameEpoch) {
+        string dir=Path.Combine(basePath,"missed-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);ConfigStore.UseDataDirectory(dir);
+        var root=new Cloud{Child=new Cloud()};var a=Join(dir,"a",root,false);var b=Join(dir,"b",root,false);
+        var x=new ReminderSyncClient(a,root);var y=new ReminderSyncClient(b,root);
+        x.Synchronize();y.Synchronize();x.PrepareInboxActivation();y.Synchronize();x.MarkInboxReady();y.MarkInboxReady();
+        x.ActivateInbox();y.Synchronize();x.Synchronize();
+        const string id="missed-series",oldEpoch="00000000-0000-4000-8000-000000000051",inboxEpoch="00000000-0000-4000-8000-000000000052",newEpoch="00000000-0000-4000-8000-000000000053";
+        var day=new DateTime(2035,2,8);var recurring=SyntheticSeries(id,"Missed Inbox",day.AddHours(10),oldEpoch);
+        ReminderItem next;
+        var child=MainWindow.DetachFutureSlot(recurring,day.AddDays(1).AddHours(10),"reschedule",day.AddDays(1).AddHours(14),out next);
+        Check(child!=null&&next!=null,"missed intermediate test child fixture");
+        child.Snoozed=false;child.MovedByUser=true;
+        var doc=Read(a);doc.Version=2;doc.Reminders.AddRange(new[]{next,child});a.Save(doc);x.Synchronize();y.Synchronize();
+        doc=Read(b);doc.Reminders.Single(r=>r.Id==child.Id).DueLocal=ReminderStore.ToValue(day.AddDays(1).AddHours(15));b.Save(doc);
+        Check(b.ReadPendingChanges(Int32.MaxValue).Any(r=>r.RecordId==child.Id),"missed stage old occurrence queued");
+        doc=Read(a);var old=doc.Reminders.Single(r=>r.Id==id);
+        if(ordinarySameEpoch)
+        {
+            // Ordinary recurrence edits retain the same generation. They
+            // cannot use the explicit Inbox cancellation exemption.
+            var ordinary=old.Copy();ordinary.Repeat="once";ordinary.ExcludedSlots=null;
+            ordinary.DueLocal=ReminderStore.ToValue(day.AddDays(4).AddHours(9));ordinary.SyncAnchorLocal=ordinary.DueLocal;ordinary.OriginalDueLocal=ordinary.DueLocal;
+            doc.Reminders[doc.Reminders.IndexOf(old)]=ordinary;doc.Reminders.RemoveAll(r=>r.ParentId==id);
+            a.Save(doc);x.Synchronize();var conflict=y.Synchronize();
+            Check(conflict.ConflictCount>0&&b.ReadSyncConflicts().Any(r=>r.SeriesId==id)&&
+                Read(b).Reminders.Single(r=>r.Id==id).Repeat=="daily"&&b.ReadPendingChanges(Int32.MaxValue).Any(r=>r.RecordId==child.Id),
+                "ordinary same-epoch schedule edit silently retired open old occurrence");
+            Console.WriteLine("PASS ordinary same-epoch recurrence edit retains old occurrence conflict protection");
+            return;
+        }
+        doc.Reminders[doc.Reminders.IndexOf(old)]=new ReminderItem{Id=id,Title=old.Title,Kind="inbox",
+            ScheduleEpoch=inboxEpoch,InboxRank="1024",Repeat="once",Active=false,ExplicitlyActive=true,TaskCompleted=false};
+        doc.Reminders.RemoveAll(r=>r.ParentId==id);a.Save(doc);x.Synchronize();
+        var after=Read(a);var inbox=after.Reminders.Single(r=>r.Id==id);string due=ReminderStore.ToValue(day.AddDays(4).AddHours(9));
+        after.Reminders[after.Reminders.IndexOf(inbox)]=new ReminderItem{Id=id,Title=inbox.Title,Kind="scheduled",ScheduleEpoch=newEpoch,
+            Repeat="once",Active=true,ExplicitlyActive=true,TaskCompleted=false,DueLocal=due,OriginalDueLocal=due,SyncAnchorLocal=due};
+        a.Save(after);x.Synchronize();x.Synchronize();
+        y.Synchronize();x.Synchronize();y.Synchronize();
+        var checkedPeer=Read(b);var once=checkedPeer.Reminders.Single(r=>r.Id==id);
+        Console.WriteLine("Missed intermediate peer repeat={0} epoch={1} children={2} queued={3} conflicts={4}",once.Repeat,once.ScheduleEpoch,
+            checkedPeer.Reminders.Count(r=>r.ParentId==id),b.ReadPendingChanges(Int32.MaxValue).Count,
+            String.Join(",",b.ReadSyncConflicts().Select(r=>r.Kind+":"+r.SeriesId)));
+        Check(once.Repeat=="once"&&once.ScheduleEpoch==newEpoch&&once.DueLocal==due&&!once.PendingAlert&&
+            !checkedPeer.Reminders.Any(r=>r.ParentId==id)&&b.ReadPendingChanges(Int32.MaxValue).Count==0,
+            "missed intermediate Inbox peer did not converge to fresh once");
+        Console.WriteLine("PASS peer offline across both type transitions (never saw Inbox head) converged to fresh same-ID one-off; stale old occurrence cancelled");
+    }
+
     private static void CompetingInboxConversion(string basePath) {
         string dir=Path.Combine(basePath,"competing-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);ConfigStore.UseDataDirectory(dir);
         var root=new Cloud{Child=new Cloud()};var a=Join(dir,"a",root,false);var b=Join(dir,"b",root,false);
@@ -269,7 +362,13 @@ internal static class InboxGoldenProbe
         Check(a.ReadPendingChanges(Int32.MaxValue).Count==0&&
             Read(b).Reminders.Single(r=>r.Id==rid).Title=="Stale active listing","fresh gated retry did not converge");
         Console.WriteLine("PASS active gated stale listing holds queue and frozen bytes until verified inventory");
-        SeriesInboxSimulation(a,b,x,y);
+        SeriesInboxSimulation(a,b,x,y,dir);
+        foreach(var label in new[]{"a","b"}) {
+            var reopened=new SqliteReminderStore(Path.Combine(dir,label+".sqlite"));
+            var rows=Read(reopened).Reminders;
+            Check(rows.Single(row=>row.Id=="series-inbox-pair").Repeat=="once"&&!rows.Any(row=>row.ParentId=="series-inbox-pair"),"restart resurrected old series");
+        }
+        Console.WriteLine("PASS reopened native SQLite peers after conversion and schedule back");
         pending=Read(a);pending.Reminders.Single(r=>r.Id==rid).Title="Queued local rename";a.Save(pending);
         int pendingBefore=a.ReadPendingChanges(Int32.MaxValue).Count;Check(pendingBefore>0,"pending before stale v2");
         string space=ReminderSyncSpace.Decode(root.Files[ReminderSyncSpace.ObjectName]).SpaceId;
@@ -287,6 +386,6 @@ internal static class InboxGoldenProbe
         if(args.Length<2)throw new ArgumentException("fixtures, isolated output, optional --simulation");
         ConfigStore.UseDataDirectory(Path.Combine(args[1],"golden-profile"));
         Golden(args[0]);SeriesInboxCausalityProof();
-        if(args.Length>2&&args[2]=="--simulation"){Simulation(args[1]);CompetingInboxConversion(args[1]);}return 0;
+        if(args.Length>2&&args[2]=="--simulation"){Simulation(args[1]);CompetingInboxConversion(args[1]);MissedIntermediateSimulation(args[1],false);MissedIntermediateSimulation(args[1],true);}return 0;
     }
 }

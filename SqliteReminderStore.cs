@@ -6236,7 +6236,15 @@ namespace AppShelf
                 journal.FindConflict(next.RecordId)!=null||journal.FindSeriesConflict(next.RecordId)!=null) return false;
             var oldRule=ReminderSyncPayload.DecodeSeries(previous).ToLocalCandidate();
             var newRule=ReminderSyncPayload.DecodeSeries(next).ToLocalCandidate();
-            if(ReminderStore.IsInbox(oldRule)||oldRule.Repeat=="once"||!oldRule.Active||!ReminderStore.IsInbox(newRule)||
+            // Both clients rotate scheduleEpoch only for an Inbox kind
+            // transition. Ordinary schedule edits keep the epoch, and a
+            // restarted Windows one-off changes its identity. A fresh active
+            // scheduled one-off on this exact old recurring root can therefore
+            // be the final state of Inbox -> schedule while this peer was offline.
+            bool inboxOrReplannedOnce=ReminderStore.IsInbox(newRule)||
+                (newRule.Kind=="scheduled"&&newRule.Repeat=="once"&&newRule.Active);
+            if(ReminderStore.IsInbox(oldRule)||oldRule.Repeat=="once"||!oldRule.Active||!inboxOrReplannedOnce||
+                !ReminderSyncSeries.CanonicalEpoch(newRule.ScheduleEpoch)||
                 newRule.ScheduleEpoch==oldRule.ScheduleEpoch||!views.CausallyReplacesSchedule(previous,next)) return false;
             var root=document.Reminders.Find(row=>row.Id==next.RecordId&&String.IsNullOrEmpty(row.ParentId));
             if(root==null||root.SyncLocalOnly||root.AwaitingRestoreCheck||root.ExplicitlyActive==false||
