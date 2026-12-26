@@ -36,8 +36,10 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'standard occurrence export failed'}
           & powershell.exe -NoProfile -STA -File verification/tests/rem002-series-pair/SeriesInboxWireProbe.ps1 -Repo (Join-Path $pwd 'pc') -Mode export
           if($LASTEXITCODE -ne 0){throw 'native series stage export failed'}
-          Copy-Item -LiteralPath pc/tests/fixtures/pw010-wire.json -Destination (Join-Path $pair 'pw010-wire.json')
-          if(!(Test-Path -LiteralPath (Join-Path $pair 'pw010-wire.json'))){throw 'PW010 fixture missing'}
+          # Export the canonical Git blob; Windows working tree autocrlf would alter bytes.
+          $fixture=Join-Path $pair 'pw010-wire.json'
+          python -c "import subprocess,sys,pathlib; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','-C','pc','cat-file','blob','HEAD:tests/fixtures/pw010-wire.json']))" $fixture
+          if($LASTEXITCODE -ne 0 -or (git -C pc hash-object $fixture) -ne '430b0ee263f395cab3a76e1cc53328f265b0bc1b'){throw 'PW010 canonical fixture mismatch'}
       - uses: actions/upload-artifact@v6
         with:
           name: exact-windows-series-native-wire
