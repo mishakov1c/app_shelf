@@ -31,7 +31,11 @@ try{
     # Independent production QR decode, using a pinned test-only official Maven artifact.
     $jar=Join-Path $temp 'zxing-core-3.5.4.jar'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.4/core-3.5.4.jar' -MaximumRedirection 0 -OutFile $jar
-    if((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13'){throw 'QR decoder hash mismatch'}
+    $hasher=[Security.Cryptography.SHA256]::Create()
+    $input=[IO.File]::OpenRead($jar)
+    try{$digest=[BitConverter]::ToString($hasher.ComputeHash($input)).Replace('-','').ToLowerInvariant()}
+    finally{$input.Dispose();$hasher.Dispose()}
+    if($digest -ne '71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13'){throw 'QR decoder hash mismatch'}
     $java=if($env:JAVA_HOME_21_X64){Join-Path $env:JAVA_HOME_21_X64 'bin\java.exe'}else{(Get-Command java.exe -ErrorAction Stop).Source}
     & $java --class-path $jar (Join-Path $PSScriptRoot 'VerifyMediaQr.java') (Join-Path $temp 'synthetic-qr.png') ([string]$fixture.qr)
     if($LASTEXITCODE -ne 0){throw 'Independent synthetic QR decode failed'}
