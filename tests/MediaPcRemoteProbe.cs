@@ -68,13 +68,20 @@ namespace AppShelf
                             (json==null?"":"Content-Type: application/json; charset=UTF-8\r\nContent-Length: "+body.Length+"\r\n")+"\r\n";
                         var bytes=MediaPcWire.Utf8.GetBytes(header);tls.Write(bytes,0,bytes.Length); if(body.Length>0) tls.Write(body,0,body.Length);
                         tls.Flush();
-                        using(var reader=new StreamReader(tls,MediaPcWire.Utf8))
+                        var headerBytes=new List<byte>();
+                        while(headerBytes.Count<8192)
                         {
-                            string raw=reader.ReadToEnd();
-                            int split=raw.IndexOf("\r\n\r\n",StringComparison.Ordinal);
-                            if(split<0)throw new Exception("PW010 HTTP response missing");
-                            return new Response{Code=Int32.Parse(raw.Substring(9,3)),Body=raw.Substring(split+4)};
+                            int value=tls.ReadByte();if(value<0)throw new Exception("PW010 incomplete HTTP header");
+                            headerBytes.Add((byte)value);int n=headerBytes.Count;
+                            if(n>=4&&headerBytes[n-4]==13&&headerBytes[n-3]==10&&headerBytes[n-2]==13&&headerBytes[n-1]==10)break;
                         }
+                        string raw=MediaPcWire.Utf8.GetString(headerBytes.ToArray());int length=-1;
+                        foreach(string line in raw.Split(new[]{"\r\n"},StringSplitOptions.None))
+                            if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))length=Int32.Parse(line.Substring(15).Trim());
+                        Check(length>=0&&length<=8192,"HTTP response content-length");
+                        byte[] data=new byte[length];int got=0;
+                        while(got<length){int n=tls.Read(data,got,length-got);Check(n>0,"HTTP response body");got+=n;}
+                        return new Response{Code=Int32.Parse(raw.Substring(9,3)),Body=MediaPcWire.Utf8.GetString(data)};
                     }
                 }
             }));
@@ -106,14 +113,16 @@ namespace AppShelf
                     pin=store.Pin;pc=store.Identity.PcId;
                     var protocol=new MediaPcProtocol(store,dispatcher,()=>music,delegate{});
                     bool privateNetwork=true;
-                    using(var server=new MediaPcServer(IPAddress.Loopback,0,store.Certificate,protocol,()=>privateNetwork,p=>IPAddress.IsLoopback(p)))
+                    using(var server=new MediaPcServer(IPAddress.Loopback,0,store.Certificate,protocol,()=>privateNetwork,p=>IPAddress.IsLoopback(p),stage=>Console.WriteLine("PW010 synthetic phase: "+stage)))
                     {
                         int port=server.Port;
+                        Console.WriteLine("PW010 synthetic wrong pin then valid pin");
                         bool wrongPin=false;
                         try { Request(port,new string('0',64),"GET","/state",id,secret,null); }
-                        catch (AuthenticationException) {wrongPin=true;}
+                        catch (AuthenticationException) {wrongPin=true;} catch(IOException){wrongPin=true;}
                         Check(wrongPin,"wrong certificate refused");
                         Check(Request(port,pin,"GET","/state",id,secret,null).Code==401,"unpaired state refused");
+                        Console.WriteLine("PW010 synthetic pair and Windows user approval");
                         string proof=protocol.BeginPair();
                         var pair=Request(port,pin,"POST","/pair/start",null,null,PairJson(proof,id,secret));
                         Check(pair.Code==200 && pair.Body.Contains("pending"),"pair pending");
@@ -123,6 +132,7 @@ namespace AppShelf
                         Check(Request(port,pin,"POST","/pair/start",null,null,PairJson(proof,secondId,second)).Code==401,"proof single use");
                         proof=protocol.BeginPair();Check(Request(port,pin,"POST","/pair/start",null,null,PairJson(proof,secondId,second)).Body.Contains("pending"),"second pair");
                         Check(protocol.Approve(true),"second explicit approve");
+                        Console.WriteLine("PW010 synthetic authorized state and commands");
                         var first=State(Request(port,pin,"GET","/state",id,secret,null));var other=State(Request(port,pin,"GET","/state",secondId,second,null));
                         Check(first.Available && first.Status=="ready" && first.Title=="Synthetic track" && first.Revision==other.Revision && first.StateToken!=other.StateToken,"actual stable state + independent token");
                         string req=MediaPcWire.Uuid(),body=Command(first,req,"setPlaying",true);

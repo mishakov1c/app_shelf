@@ -580,6 +580,7 @@ namespace AppShelf
             catch (SerializationException) { return Error(400,"invalid"); }
             catch (XmlException) { return Error(400,"invalid"); }
             catch (DecoderFallbackException) { return Error(400,"invalid"); }
+            catch (FormatException) { return Error(400,"invalid"); }
         }
         private void listRemove(string id,Lease lease)
         { List<Lease> list; if (leases.TryGetValue(id,out list)) list.Remove(lease); }
@@ -592,6 +593,7 @@ namespace AppShelf
         private readonly X509Certificate2 cert;
         private readonly Func<bool> stillPrivate;
         private readonly Func<IPAddress,bool> localPeer;
+        private readonly Action<string> testDiagnostic;
         private readonly CancellationTokenSource life=new CancellationTokenSource();
         private readonly SemaphoreSlim slots=new SemaphoreSlim(4);
         private readonly object gate=new object();
@@ -605,9 +607,9 @@ namespace AppShelf
         }
         // The internal overload is also used by disposable CI loopback tests:
         // production never supplies a loopback/address override or an allow-all callback.
-        internal MediaPcServer(IPAddress address,int port,X509Certificate2 cert,MediaPcProtocol protocol,Func<bool> stillPrivate,Func<IPAddress,bool> localPeer)
+        internal MediaPcServer(IPAddress address,int port,X509Certificate2 cert,MediaPcProtocol protocol,Func<bool> stillPrivate,Func<IPAddress,bool> localPeer,Action<string> testDiagnostic=null)
         {
-            this.cert=cert; this.protocol=protocol; this.stillPrivate=stillPrivate; this.localPeer=localPeer;
+            this.cert=cert; this.protocol=protocol; this.stillPrivate=stillPrivate; this.localPeer=localPeer; this.testDiagnostic=testDiagnostic;
             if (!stillPrivate()) throw new InvalidOperationException("Private network unavailable");
             listener=new TcpListener(address,port);
             listener.Server.ExclusiveAddressUse=true;
@@ -633,12 +635,13 @@ namespace AppShelf
                 var client=socket;
                 var worker = Task.Run(async delegate {
                     try { await Serve(client).ConfigureAwait(false); }
-                    catch { /* No remote payload or secret ever reaches logs. */ }
+                    catch(Exception error) { Mark("closed "+error.GetType().Name+" 0x"+error.HResult.ToString("x8")); /* no remote payload, key or exception message */ }
                     finally { lock(gate) active.Remove(client); client.Close(); slots.Release(); }
                 });
                 GC.KeepAlive(worker);
             }
         }
+        private void Mark(string stage) { if(testDiagnostic!=null) testDiagnostic(stage); }
         private async Task Serve(TcpClient socket)
         {
             if (!Running || DateTime.UtcNow>=cert.NotAfter.ToUniversalTime() || !stillPrivate() || !localPeer(((IPEndPoint)socket.Client.RemoteEndPoint).Address)) return;
@@ -648,14 +651,18 @@ namespace AppShelf
                 using(deadline.Token.Register(delegate { try { socket.Close(); } catch {} }))
                 using(var ssl=new SslStream(socket.GetStream(),false))
                 {
+                    Mark("TLS start");
                     await ssl.AuthenticateAsServerAsync(cert,false,SslProtocols.Tls12,false).ConfigureAwait(false);
+                    Mark("TLS authenticated");
                     Request r=null;
                     try { r=await ReadRequest(ssl,deadline.Token).ConfigureAwait(false); }
                     catch(InvalidDataException) { }
-                    if (r==null) { await Respond(ssl,MediaPcProtocol.Error(400,"invalid"),deadline.Token).ConfigureAwait(false); return; }
+                    if (r==null) { Mark("invalid HTTP"); await Respond(ssl,MediaPcProtocol.Error(400,"invalid"),deadline.Token).ConfigureAwait(false); return; }
                     if (!Running || !stillPrivate()) return;
+                    Mark("HTTP parsed");
                     var response=await protocol.Route(r.Method,r.Path,r.Client,r.Credential,r.Body,deadline.Token).ConfigureAwait(false);
                     await Respond(ssl,response,deadline.Token).ConfigureAwait(false);
+                    Mark("HTTP response sent "+response.Code);
                 }
             }
         }
