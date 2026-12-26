@@ -237,14 +237,14 @@ internal static class SnapshotProbe
             var applied=client.Synchronize();
             Check(applied.SkippedOccurrences==0&&applied.ConflictCount==0&&applied.PendingCount==0,
                 "Windows did not receive actual Android singleton confirmation: "+applied.SkippedOccurrences+"/"+applied.ConflictCount+"/"+applied.PendingCount);
-            CheckSingleConfirmed(db,importBefore);
+            CheckSingleConfirmed(db,importBefore,true);
             db=new SqliteReminderStore(path); client=new ReminderSyncClient(db,root); applied=client.Synchronize();
             Check(applied.SkippedOccurrences==0&&applied.ConflictCount==0&&applied.PendingCount==0,"repeat/restart confirmation");
-            CheckSingleConfirmed(db,importBefore);
+            CheckSingleConfirmed(db,importBefore,true);
             var importFresh=Join("confirmed-importFresh",false);
             var importFreshPass=new ReminderSyncClient(importFresh,root).Synchronize();
             Check(importFreshPass.SkippedOccurrences==0&&importFreshPass.ConflictCount==0,"new device re-opened explicit confirmation");
-            CheckSingleConfirmed(importFresh,importBefore);
+            CheckSingleConfirmed(importFresh,importBefore,true);
             Console.WriteLine("PASS Android explicit confirmation received by exact Windows established and newly joined profile; no repeat, no old occurrence or schedule mutation");
             return;
         }
@@ -372,10 +372,12 @@ internal static class SnapshotProbe
         state.Remove(oldName); state[name]=raw; state["own"]=name; writer.SaveSnapshots(state,null);
     }
 
-    private static void CheckSingleConfirmed(SqliteReminderStore db,ReminderDocument before)
+    private static void CheckSingleConfirmed(SqliteReminderStore db,ReminderDocument before,bool androidIndependent=false)
     {
         var rows=Read(db).Reminders;
-        Check(rows.All(r=>String.IsNullOrEmpty(r.ParentId))&&db.ReadSyncConflicts(true).Count==0,"old slot or review remained");
+        Check(rows.Count==before.Reminders.Count+(androidIndependent?1:0)&&rows.Select(r=>r.Id).Distinct().Count()==rows.Count&&
+            (!androidIndependent||rows.Exists(r=>r.Id=="historical-confirm-android-independent"))&&
+            rows.All(r=>String.IsNullOrEmpty(r.ParentId))&&db.ReadSyncConflicts(true).Count==0,"old slot, duplicate, independent task or review mismatch");
         foreach(var old in before.Reminders)
             Check(rows.Exists(r=>r.Id==old.Id&&r.DueLocal==old.DueLocal&&r.Repeat==old.Repeat&&r.ScheduleEpoch==old.ScheduleEpoch),
                 "current schedule or control changed: "+old.Id);
