@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: '842131559aff3cb862eb3b186c43b67505bec91f'
+          ref: '390e1eaf7eb5840be279c2dff1141a8cf88d42a6'
           fetch-depth: 0
           persist-credentials: false
       - name: Actual Settings Device connections entry and media pairing regression
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -ne '842131559aff3cb862eb3b186c43b67505bec91f') { throw 'Candidate mismatch' }
+          if ((git rev-parse HEAD) -ne '390e1eaf7eb5840be279c2dff1141a8cf88d42a6') { throw 'Candidate mismatch' }
           $env:APPSHELF_PW010_UI_IMAGES=Join-Path $env:RUNNER_TEMP 'pw010-images'
           New-Item -ItemType Directory -Force -Path $env:APPSHELF_PW010_UI_IMAGES | Out-Null
           & powershell.exe -NoProfile -STA -File tests\Package6Ui.Tests.ps1
