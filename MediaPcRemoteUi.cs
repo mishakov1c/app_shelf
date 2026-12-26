@@ -158,7 +158,7 @@ namespace AppShelf
                 {
                     using(var input=typeof(MainWindow).Assembly.GetManifestResourceStream("AppShelf.MediaQrLicense"))
                     using(var reader=new StreamReader(input))
-                        MessageBox.Show(w,reader.ReadToEnd(),"MIT",MessageBoxButton.OK);
+                        System.Windows.MessageBox.Show(w,reader.ReadToEnd(),"MIT",MessageBoxButton.OK,MessageBoxImage.Information);
                 }
                 catch { /* Test-only assemblies need not carry embedded resources. */ }
             };
