@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 env:
-  PC_SHA: '4430715fce656765204dd1286f36ef4c15a57b48'
+  PC_SHA: '37b9d1bb2fe8c7afd67def0b6d72ee3751f78578'
   ANDROID_SHA: 'bebbcd638ea3600a5221a3714ed71020fc4b86bd'
 jobs:
   windows-export:
@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: '4430715fce656765204dd1286f36ef4c15a57b48'
+          ref: '37b9d1bb2fe8c7afd67def0b6d72ee3751f78578'
           fetch-depth: 0
           persist-credentials: false
       - name: Exact Windows native SQLite singleton export
@@ -100,7 +100,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: '4430715fce656765204dd1286f36ef4c15a57b48'
+          ref: '37b9d1bb2fe8c7afd67def0b6d72ee3751f78578'
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v5
