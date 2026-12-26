@@ -2138,6 +2138,9 @@ namespace AppShelf
         }
         internal static string Explanation(SqliteReminderStore.ReminderSyncConflictDisplay row)
         {
+            if(row.HistoricalVariants!=null)
+                return UiLanguage.T("Старое срабатывание больше не входит в расписание, но в облаке остались разные варианты. Выберите, какой сохранить. Текущее расписание не изменится. Выбранный открытый вариант станет отдельным делом; остальные старые варианты будут закрыты.",
+                    "This old occurrence no longer belongs to the schedule, but different versions remain in the cloud. Choose which one to keep. The current schedule will not change. An open version becomes a separate reminder; the other old versions will be closed.");
             if(row.Kind!="series"||row.SeriesKind=="queued-occurrence") return row.OutdatedSlot
                 ? UiLanguage.T("Срабатывание больше не входит в расписание. Выбранный открытый вариант будет сохранён отдельным делом; старое срабатывание закроется. Завершённый вариант останется закрытым.","This occurrence no longer belongs to the schedule. Choosing an open version saves it as a separate reminder and closes the old slot. A closed version stays closed.")
                 : UiLanguage.T("Одно срабатывание изменено на двух устройствах. Выбранный вариант поступит на все устройства.","The same occurrence changed on two devices. The chosen version will sync to all devices.");
@@ -9144,9 +9147,15 @@ namespace AppShelf
                     _reminderSyncStatus.Text = UiLanguage.T("Не удалось проверить очередь и конфликты", "Could not check queue and conflicts");
             }
             _reminderSyncConflictRows = rows;
-            _reminderSyncConflicts.Text = rows.Count == 0 ? "" : String.Format(UiLanguage.T(
-                "Конфликты действий: {0}. Напоминания не изменены, остальные записи синхронизируются.",
-                "Action conflicts: {0}. Reminders are unchanged; other records keep syncing."), rows.Count);
+            int historical=0; foreach(var row in rows) if(row.HistoricalVariants!=null) historical++;
+            _reminderSyncConflicts.Text = rows.Count == 0 ? "" : historical>0
+                ? String.Format(UiLanguage.T("Срабатываний требуют проверки: {0}. Остальные записи синхронизируются.",
+                    "Occurrences needing review: {0}. Other records keep syncing."),rows.Count)
+                : String.Format(UiLanguage.T(
+                    "Конфликты действий: {0}. Напоминания не изменены, остальные записи синхронизируются.",
+                    "Action conflicts: {0}. Reminders are unchanged; other records keep syncing."), rows.Count);
+            if(_reminderSyncResolve!=null) _reminderSyncResolve.Content=historical>0
+                ?UiLanguage.T("Подробнее","Review details"):UiLanguage.T("Разрешить конфликты","Resolve conflicts");
             RefreshReminderConflictButton();
         }
 
@@ -9217,11 +9226,12 @@ namespace AppShelf
             var choices=new StackPanel(); body.Children.Add(choices);
             string radioGroup="reminder-conflict-"+Guid.NewGuid().ToString("N");
             RadioButton local=null,cloud=null;
+            string historicalChoice=null;
             SqliteReminderStore.ReminderSyncConflictDisplay selected=null;
             bool appliedInProgress=false;
             Action enable=delegate {
                 apply.IsEnabled=!appliedInProgress&&selected!=null&&
-                    (local!=null&&local.IsEnabled&&local.IsChecked==true||cloud!=null&&cloud.IsEnabled&&cloud.IsChecked==true);
+                    (historicalChoice!=null||local!=null&&local.IsEnabled&&local.IsChecked==true||cloud!=null&&cloud.IsEnabled&&cloud.IsChecked==true);
             };
             Func<bool,IList<ReminderConflictText.ChoiceField>,RadioButton> buildChoice=delegate(bool mine,IList<ReminderConflictText.ChoiceField> fields)
             {
@@ -9255,6 +9265,28 @@ namespace AppShelf
                 card.MouseLeftButtonUp+=delegate { if(radio.IsEnabled&&!appliedInProgress) radio.IsChecked=true; };
                 return radio;
             };
+            Action<SqliteReminderStore.HistoricalVariant,int> buildHistorical=delegate(SqliteReminderStore.HistoricalVariant variant,int index)
+            {
+                var card=new Border{BorderThickness=new Thickness(1),BorderBrush=palette.Line,Background=palette.Surface,
+                    CornerRadius=new CornerRadius(7),Padding=new Thickness(10,7,10,7),Margin=new Thickness(0,0,0,7)};
+                var content=new StackPanel(); card.Child=content; choices.Children.Add(card);
+                string label=variant.Accepted?UiLanguage.T("Сохранить принятое состояние","Keep accepted state"):
+                    UiLanguage.T("Вариант из облака ","Cloud version ")+index.ToString(CultureInfo.InvariantCulture);
+                var radio=new RadioButton {Content=label,GroupName=radioGroup,Foreground=palette.Text,FontWeight=FontWeights.SemiBold,
+                    FontSize=14,MinHeight=26,VerticalContentAlignment=VerticalAlignment.Center};
+                System.Windows.Automation.AutomationProperties.SetAutomationId(radio,"reminder-historical-choice-"+index.ToString(CultureInfo.InvariantCulture));
+                content.Children.Add(radio);
+                var line=Text(ReminderConflictText.Action(variant.State,variant.Effective),13,palette.Text);
+                line.Margin=new Thickness(22,2,0,0); line.TextWrapping=TextWrapping.Wrap; content.Children.Add(line);
+                if(variant.State=="moved"||variant.State=="snoozed")
+                {
+                    var note=Text(UiLanguage.T("Сохранить отдельным делом","Save as a separate reminder"),12,palette.Secondary);
+                    note.Margin=new Thickness(22,2,0,0); note.TextWrapping=TextWrapping.Wrap; content.Children.Add(note);
+                }
+                radio.Checked+=delegate { historicalChoice=variant.ObjectName; card.BorderBrush=palette.Accent; card.Background=palette.Hover; enable(); };
+                radio.Unchecked+=delegate { if(historicalChoice==variant.ObjectName) historicalChoice=null; card.BorderBrush=palette.Line; card.Background=palette.Surface; enable(); };
+                card.MouseLeftButtonUp+=delegate { if(!appliedInProgress) radio.IsChecked=true; };
+            };
             var details=new Expander{Header=UiLanguage.T("Подробнее","More details"),IsExpanded=false,Foreground=palette.Secondary,
                 Margin=new Thickness(0,2,0,0)};
             System.Windows.Automation.AutomationProperties.SetAutomationId(details,"reminder-conflict-details");
@@ -9263,15 +9295,22 @@ namespace AppShelf
             Action update=delegate {
                 var item=list.SelectedItem as ComboBoxItem;
                 selected=item==null?null:item.Tag as SqliteReminderStore.ReminderSyncConflictDisplay;
-                local=cloud=null; choices.Children.Clear(); details.IsExpanded=false;
+                local=cloud=null; historicalChoice=null; choices.Children.Clear(); details.IsExpanded=false;
                 if(selected==null) { name.Text=help.Text=technical.Text=""; enable(); return; }
                 name.Text=ReminderConflictText.Title(selected.Title);
                 help.Text=(selected.Kind=="series"&&selected.SeriesKind!="queued-occurrence"?"":ReminderConflictText.Slot(selected.Original)+"\n")+
                     ReminderConflictText.Explanation(selected);
                 if(selected.OpenOccurrences>0&&selected.Kind=="series") help.Text+="\n"+
                     UiLanguage.T("Открытых срабатываний: ","Open occurrences: ")+selected.OpenOccurrences;
-                var fields=ReminderConflictText.ChoiceFields(selected);
-                local=buildChoice(true,fields); cloud=buildChoice(false,fields);
+                if(selected.HistoricalVariants!=null)
+                {
+                    int index=0; foreach(var variant in selected.HistoricalVariants) buildHistorical(variant,index++);
+                }
+                else
+                {
+                    var fields=ReminderConflictText.ChoiceFields(selected);
+                    local=buildChoice(true,fields); cloud=buildChoice(false,fields);
+                }
                 technical.Text=ReminderConflictText.TechnicalDetails(selected); enable();
             };
             list.SelectionChanged+=delegate { update(); };
@@ -9283,6 +9322,7 @@ namespace AppShelf
                     string full=ReminderConflictText.Title(row.Title);
                     var elements=new StringInfo(full);
                     string compact=elements.LengthInTextElements>32?elements.SubstringByTextElements(0,31)+"…":full;
+                    if(row.HistoricalVariants!=null) compact+=" · "+ReminderConflictText.Slot(row.Original);
                     var item=new ComboBoxItem{Content=(++index).ToString()+". "+compact,Tag=row,ToolTip=full};
                     System.Windows.Automation.AutomationProperties.SetName(item,full);
                     list.Items.Add(item);
@@ -9295,7 +9335,8 @@ namespace AppShelf
             apply.Click+=delegate {
                 if(appliedInProgress||selected==null) return;
                 bool keep=local!=null&&local.IsEnabled&&local.IsChecked==true;
-                if(!keep&&(cloud==null||!cloud.IsEnabled||cloud.IsChecked!=true)) return;
+                if(selected.HistoricalVariants!=null?historicalChoice==null:
+                    !keep&&(cloud==null||!cloud.IsEnabled||cloud.IsChecked!=true)) return;
                 if(Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0)
                 {
                     status.Text=UiLanguage.T("Обмен ещё выполняется. Повторите после завершения.","Sync is still running. Retry after it finishes.");
@@ -9310,13 +9351,13 @@ namespace AppShelf
                     status.Text=message; status.Visibility=Visibility.Visible;
                     RefreshReminderConflicts();
                     if(_reminderSyncConflictRows.Count==0) dialog.Close(); else populate();
-                });
+                },historicalChoice);
             };
             return dialog;
         }
 
         private void ResolveReminderConflict(SqliteReminderStore.ReminderSyncConflictDisplay row,
-            bool keepLocal, Action<string> done)
+            bool keepLocal, Action<string> done,string historicalChoice=null)
         {
             if (row == null) return;
             if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0) return;
@@ -9338,10 +9379,12 @@ namespace AppShelf
                     });
                     var result = row.Kind=="series"
                         ? client.ResolveSeriesConflict(row.RecordId, keepLocal, row.RemoteObject,row)
-                        : client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject,row);
+                        : client.ResolveConflict(row.RecordId, keepLocal, row.RemoteObject,row,historicalChoice);
                     string text;
                     if (result.Status == "resolved")
-                        text = (row.Kind=="series"&&row.SeriesKind=="delete"&&keepLocal
+                        text = (historicalChoice!=null
+                            ?UiLanguage.T("Выбранный вариант сохранён; текущее расписание не изменено. ","Chosen version saved; current schedule unchanged. ")
+                            :row.Kind=="series"&&row.SeriesKind=="delete"&&keepLocal
                             ? UiLanguage.T("Выбранный вариант восстановлен как новое напоминание и отправлен. ",
                                 "The chosen version was restored as a new reminder and uploaded. ")
                             : keepLocal
@@ -9432,7 +9475,7 @@ namespace AppShelf
             if (pass.PendingCount > 0)
                 text += UiLanguage.T(" В очереди: ", " Pending: ") + pass.PendingCount + ".";
             if (pass.SkippedOccurrences > 0)
-                text += UiLanguage.T(" Не сопоставлено с расписанием: ", " Unmatched actions: ") + pass.SkippedOccurrences + ".";
+                text += UiLanguage.T(" Срабатываний требуют проверки: ", " Occurrences needing review: ") + pass.SkippedOccurrences + ".";
             if (pass.ConflictCount > 0) text += UiLanguage.T(" Конфликтов: ", " Conflicts: ") + pass.ConflictCount + ".";
             return text;
         }
