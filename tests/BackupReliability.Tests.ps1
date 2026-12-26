@@ -15,7 +15,7 @@ try {
         if (-not (Test-Path -LiteralPath $samplePackage -PathType Leaf)) { throw 'Missing sample package.' }
     }
     $sources = @()
-    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
+    foreach ($file in @('AppShelf.cs','AppShelfExtras.cs','FluentUi.cs','Reminders.cs','SqliteReminderStore.cs','WeatherProviders.cs','BackupManager.cs','SiteLinks.cs','WindowsIntegration.cs','MediaPcRemote.cs','MediaPcRemoteUi.cs','ThirdParty/MediaQr/BitArrayExtensions.cs','ThirdParty/MediaQr/DataTooLongException.cs','ThirdParty/MediaQr/Objects.cs','ThirdParty/MediaQr/QrCode.cs','ThirdParty/MediaQr/QrSegment.cs','ThirdParty/MediaQr/ReedSolomonGenerator.cs','Collections.cs','CollectionsWindow.cs','AppUpdate.cs','AppUpdateWindow.cs','PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) {
         if ($Baseline -and $file -in @('PluginPackages.cs','PluginManagerWindow.cs','PluginProtocol.cs','PluginRuntime.cs','PluginWidgetView.cs')) { continue }
         if ($Baseline -and $file -in @('AppUpdate.cs','AppUpdateWindow.cs')) { continue }
         $source = [IO.File]::ReadAllText((Join-Path $root $file))
@@ -24,7 +24,7 @@ try {
             # Previous AppShelf versions did not depend on the new audio service.
             $source = $source.Replace('NotificationAudio.PlayReminder(_config);', '')
         }
-        if ($Baseline -and $file -eq 'WindowsIntegration.cs') { continue }
+        if ($Baseline -and $file -in @('WindowsIntegration.cs','MediaPcRemote.cs','MediaPcRemoteUi.cs','ThirdParty/MediaQr/BitArrayExtensions.cs','ThirdParty/MediaQr/DataTooLongException.cs','ThirdParty/MediaQr/Objects.cs','ThirdParty/MediaQr/QrCode.cs','ThirdParty/MediaQr/QrSegment.cs','ThirdParty/MediaQr/ReedSolomonGenerator.cs')) { continue }
         if ($Baseline -and $file -in @('AppShelf.cs','BackupManager.cs','WeatherProviders.cs')) {
             $git = New-Object Diagnostics.Process
             $git.StartInfo.FileName = 'git'

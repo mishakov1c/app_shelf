@@ -26,6 +26,7 @@
     <EmbeddedResource Include="Assets\Tabata.png" LogicalName="AppShelf.Tabata.png" />
     <EmbeddedResource Include="Assets\Pomodoro.png" LogicalName="AppShelf.Pomodoro.png" />
     <EmbeddedResource Include="Assets\YandexDisk.png" LogicalName="AppShelf.YandexDisk.png" />
+    <EmbeddedResource Include="ThirdParty\MediaQr\LICENSE-MIT.txt" LogicalName="AppShelf.MediaQrLicense" />
     <Page Remove="Workouts\Window.xaml" />
     <EmbeddedResource Include="Workouts\Window.xaml" LogicalName="AppShelf.Workouts.Window.xaml" />
   </ItemGroup>

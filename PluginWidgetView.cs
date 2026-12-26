@@ -2748,6 +2748,7 @@ namespace AppShelf
 
         private void StopMusic()
         {
+            StopMediaPc();
             ClearMusicCover();
             if (_music != null) _music.Dispose();
             _music = null;
@@ -2762,6 +2763,7 @@ namespace AppShelf
                 _music.Start(MusicManagerFactory);
             }
             MusicChanged();
+            ApplyMediaPc();
         }
 
         private void RefreshMusic()

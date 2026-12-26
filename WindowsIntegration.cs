@@ -611,6 +611,15 @@ namespace AppShelf
         private IDisposable managerWatch, sessionWatch;
         private volatile bool stopped;
         private int currentVersion, attachedVersion;
+        // Server-side revision represents the observed source/track/playback,
+        // not a state read or an attempt. Invalidate the track immediately on
+        // its native event, even before its asynchronous metadata read completes.
+        private int mediaPcTrackVersion;
+        private int mediaPcMetadataVersion = -1;
+        private string mediaPcSession = "";
+        private string mediaPcFingerprint = "";
+        private long mediaPcRevision;
+
 
         internal MusicPlayback Playback { get; private set; }
         internal MusicTrack Metadata { get; private set; }
@@ -693,6 +702,9 @@ namespace AppShelf
         private void Detach()
         {
             session = null;
+            mediaPcSession = "";
+            mediaPcFingerprint = "";
+            mediaPcMetadataVersion = -1;
             Release(ref sessionWatch);
             Cancel(ref trackRequest);
             Cancel(ref sessionLife);
@@ -713,10 +725,15 @@ namespace AppShelf
                 if (session != null)
                 {
                     sessionLife = new CancellationTokenSource();
+                    mediaPcSession = MediaPcWire.Uuid();
                     CancellationToken token = sessionLife.Token;
                     sessionWatch = session.Watch(
                         delegate { Post(delegate { if (!token.IsCancellationRequested) ReadPlayback(); }); },
-                        delegate { Post(delegate { if (!token.IsCancellationRequested) ReadTrack(); }); });
+                        delegate {
+                            if (token.IsCancellationRequested) return;
+                            Interlocked.Increment(ref mediaPcTrackVersion);
+                            Post(delegate { if (!token.IsCancellationRequested) ReadTrack(); });
+                        });
                     ReadPlayback();
                     return;
                 }
@@ -741,13 +758,17 @@ namespace AppShelf
             if (Playback == null) return;
             trackRequest = new CancellationTokenSource();
             CancellationToken token = trackRequest.Token;
+            int readingTrackVersion=Volatile.Read(ref mediaPcTrackVersion);
+            mediaPcMetadataVersion=-1;
             Metadata = null;
             changed(); // Transport controls stay available even when metadata is slow.
             MusicTrack value;
             try { value = await session.TrackAsync(token).ConfigureAwait(false); }
             catch (Exception) { value = null; }
             Apply(delegate {
-                if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return;
+                if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion) ||
+                    readingTrackVersion!=Volatile.Read(ref mediaPcTrackVersion)) return;
+                mediaPcMetadataVersion=readingTrackVersion;
                 Metadata = value;
                 changed();
             });
@@ -759,24 +780,102 @@ namespace AppShelf
                 attachedVersion == Volatile.Read(ref currentVersion);
         }
 
+        // One shared dispatch path for local UI and the authenticated remote.
+        // The remote requests explicit play/pause, never a contextless toggle.
         internal async void Send(MusicCommand command)
         {
-            if (!Can(command)) return;
-            CancellationToken token = sessionLife.Token;
+            if (Can(command)) await SendObserved(command, CancellationToken.None);
+        }
+
+        private async Task<string> SendObserved(MusicCommand command, CancellationToken external)
+        {
+            if (!Can(command) || external.IsCancellationRequested) return "unavailable";
+            CancellationToken sessionToken = sessionLife.Token;
+            var target=session;
             Busy = true;
             Failed = false;
             changed();
-            bool accepted;
-            try { accepted = await session.SendAsync(command, Playback, token).ConfigureAwait(false); }
+            if(sessionToken.IsCancellationRequested || !Object.ReferenceEquals(session,target) ||
+                attachedVersion!=Volatile.Read(ref currentVersion) || external.IsCancellationRequested)
+            { if (!sessionToken.IsCancellationRequested) {Busy=false;changed();} return "stale"; }
+            bool accepted = false;
+            try
+            {
+                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, external))
+                    accepted = await target.SendAsync(command, Playback, linked.Token).ConfigureAwait(false);
+            }
             catch (Exception) { accepted = false; }
-            Apply(delegate {
-                if (token.IsCancellationRequested || attachedVersion != Volatile.Read(ref currentVersion)) return;
+            // WPF SynchronizationContext can be absent at startup or in a
+            // source harness. Always marshal completion explicitly, just as
+            // the old local Send path did, even if the caller sees a timeout.
+            Func<string> complete = delegate
+            {
+                if (stopped || sessionToken.IsCancellationRequested || !Object.ReferenceEquals(session,target) ||
+                    attachedVersion != Volatile.Read(ref currentVersion)) return "stale";
                 Busy = false;
                 Failed = !accepted;
-                // Do not guess whether the player obeyed. Later changes also
-                // arrive via PlaybackInfoChanged.
+                // Response is an observed GSMTC acceptance, never inferred state.
                 ReadPlayback();
-            });
+                return accepted ? "accepted" : "failed";
+            };
+            if (dispatcher.HasShutdownStarted) return "stale";
+            if (dispatcher.CheckAccess()) return complete();
+            try { return await dispatcher.InvokeAsync(complete).Task.ConfigureAwait(false); }
+            catch (Exception) { return "stale"; }
+        }
+
+        internal MediaPcState MediaPcSnapshot()
+        {
+            if (!dispatcher.CheckAccess()) throw new InvalidOperationException("Media PC dispatcher required");
+            if (stopped || Unavailable || attachedVersion != Volatile.Read(ref currentVersion))
+                return new MediaPcState { Status="unavailable" };
+            if (session==null || mediaPcSession.Length==0)
+                return new MediaPcState { Status="noSession" };
+            if (Busy) return new MediaPcState { Status="busy" };
+            MusicPlayback actual;
+            try { actual=session.Playback(); } catch { return new MediaPcState {Status="unavailable"}; }
+            if (actual==null) return new MediaPcState { Status="noSession" };
+            if (attachedVersion != Volatile.Read(ref currentVersion)) return new MediaPcState { Status="unavailable" };
+            bool metadataCurrent=mediaPcMetadataVersion==Volatile.Read(ref mediaPcTrackVersion);
+            string title=MediaPcWire.Label(!metadataCurrent||Metadata==null ? "" : Metadata.Title,128);
+            string artist=MediaPcWire.Label(!metadataCurrent||Metadata==null ? "" : Metadata.Artist,128);
+            string fingerprint=mediaPcSession+"|"+Volatile.Read(ref mediaPcTrackVersion)+"|"+actual.Playing+"|"+actual.Previous+"|"+actual.Next+"|"+actual.PlayPause+"|"+actual.Toggle+"|"+title.Length+":"+title+"|"+artist;
+            if (fingerprint!=mediaPcFingerprint)
+            {
+                mediaPcFingerprint=fingerprint;
+                mediaPcRevision=checked(mediaPcRevision+1);
+            }
+            return new MediaPcState { Status="ready",Available=true,SessionId=mediaPcSession,
+                Revision=mediaPcRevision.ToString(System.Globalization.CultureInfo.InvariantCulture),Playing=actual.Playing,
+                Title=title,Artist=artist,Capabilities=new MediaPcCapabilities { PlayPause=actual.PlayPause&&!actual.Toggle, Previous=actual.Previous,Next=actual.Next } };
+        }
+
+        internal async Task<string> MediaPcCommand(string expectedSession,string expectedRevision,string action,bool playing,CancellationToken token)
+        {
+            if (!dispatcher.CheckAccess()) throw new InvalidOperationException("Media PC dispatcher required");
+            if (token.IsCancellationRequested) return "stale";
+            var state=MediaPcSnapshot();
+            if (state.Status=="busy") return "busy";
+            if (!state.Available) return "unavailable";
+            if (state.SessionId!=expectedSession || state.Revision!=expectedRevision) return "stale";
+            MusicCommand command;
+            if (action=="setPlaying")
+            {
+                if (state.Playing==playing) return "already";
+                if (!state.Capabilities.PlayPause) return "unavailable";
+                command=MusicCommand.PlayPause;
+            }
+            else if (action=="previous" && state.Capabilities.Previous) command=MusicCommand.Previous;
+            else if (action=="next" && state.Capabilities.Next) command=MusicCommand.Next;
+            else return "unavailable";
+            // Refresh actual Playback used by the shared Send method; then check
+            // revision and source again immediately before issuing any operation.
+            try { Playback=session.Playback(); } catch { return "unavailable"; }
+            if (Playback==null || token.IsCancellationRequested) return "unavailable";
+            var last=MediaPcSnapshot();
+            if (!last.Available || last.SessionId!=expectedSession || last.Revision!=expectedRevision) return "stale";
+            if (action=="setPlaying" && (Playback.Playing!=state.Playing || Playback.Toggle || !last.Capabilities.PlayPause)) return "stale";
+            return await SendObserved(command,token);
         }
 
         public void Dispose()
