@@ -11,23 +11,24 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: '490860504cba16a1f70b71885703ead765e84b7c'
+          ref: 'dd171ad135628eb786f3e66915a2f2348cc1693f'
           persist-credentials: false
       - name: Exact native historical review regression
         shell: powershell
         run: |
-          if ((git rev-parse HEAD) -ne '490860504cba16a1f70b71885703ead765e84b7c') { throw 'Candidate mismatch' }
+          if ((git rev-parse HEAD) -ne 'dd171ad135628eb786f3e66915a2f2348cc1693f') { throw 'Candidate mismatch' }
           & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
           if ($LASTEXITCODE) { throw 'Native snapshot regression failed' }
-      - name: Exact synthetic pair export
+      - name: Exact WPF historical details and all reminder UI regression
         shell: powershell
         run: |
-          $env:HISTORICAL_OCCURRENCE_PAIR=Join-Path $env:RUNNER_TEMP 'historical-pair'
-          $env:HISTORICAL_OCCURRENCE_PAIR_MODE='export'
-          & powershell.exe -NoProfile -STA -File tests\ReminderSnapshot.Tests.ps1
-          if ($LASTEXITCODE) { throw 'Historical pair export failed' }
+          $env:APPSHELF_WIDGET_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'widget-images'
+          $env:APPSHELF_INBOX_CI_IMAGES=Join-Path $env:RUNNER_TEMP 'inbox-images'
+          New-Item -ItemType Directory -Force -Path $env:APPSHELF_WIDGET_CI_IMAGES,$env:APPSHELF_INBOX_CI_IMAGES | Out-Null
+          & powershell.exe -NoProfile -STA -File tests\ReminderPanelAudit.Tests.ps1
+          if ($LASTEXITCODE) { throw 'WPF audit failed' }
       - uses: actions/upload-artifact@v6
         with:
-          name: exact-windows-historical-pair-provisional
-          path: ${{ runner.temp }}/historical-pair
+          name: exact-historical-review-WPF
+          path: '${{ runner.temp }}/inbox-images/**'
           if-no-files-found: error
