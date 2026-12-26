@@ -62,9 +62,12 @@ namespace AppShelf
             var b = new StringBuilder();
             for (int i = 0; i < value.Length && b.Length < max; i++) {
                 char c = value[i];
-                if (Char.IsHighSurrogate(c) && i+1 < value.Length && Char.IsLowSurrogate(value[i+1]) && b.Length+2 <= max)
-                    b.Append(c).Append(value[++i]);
-                else if (!Char.IsSurrogate(c)) b.Append(Char.IsControl(c) || Char.IsWhiteSpace(c) ? ' ' : c);
+                bool pair=Char.IsHighSurrogate(c) && i+1<value.Length && Char.IsLowSurrogate(value[i+1]);
+                if (Char.IsSurrogate(c) && !pair) continue;
+                if (CharUnicodeInfo.GetUnicodeCategory(value,i)==UnicodeCategory.Format)
+                { if(pair)i++; continue; }
+                if (pair) { if (b.Length+2<=max) b.Append(c).Append(value[i+1]); i++; }
+                else b.Append(Char.IsControl(c) || Char.IsWhiteSpace(c) ? ' ' : c);
             }
             return b.ToString().Trim();
         }
@@ -340,12 +343,13 @@ namespace AppShelf
                 Expire();
                 if (stopped || pending==null || pending.Status!="pending") return false;
                 if (!approve) { pending.Status="denied"; return true; }
-                if (store.Identity.Phones.Count>=8 || store.Identity.Phones.Any(x=>x.Id==pending.Id))
-                { pending.Status="denied"; return false; }
+                var old=store.Identity.Phones.FirstOrDefault(x=>x.Id==pending.Id);
+                if (store.Identity.Phones.Count>=8 && old==null) { pending.Status="denied"; return false; }
                 var p = new MediaPcDevice { Id=pending.Id, Name=pending.Name, CredentialHash=pending.Hash };
+                if(old!=null)store.Identity.Phones.Remove(old);
                 store.Identity.Phones.Add(p);
-                try { store.Save(); pending.Status="accepted"; return true; }
-                catch { store.Identity.Phones.Remove(p); pending.Status="denied"; return false; }
+                try { store.Save(); leases.Remove(p.Id); pending.Status="accepted"; return true; }
+                catch { store.Identity.Phones.Remove(p); if(old!=null)store.Identity.Phones.Add(old); pending.Status="denied"; return false; }
             }
         }
         internal bool Revoke(string id)
@@ -427,7 +431,7 @@ namespace AppShelf
                         if (stopped || !MediaPcWire.EqualHash(proofHash,MediaPcWire.TokenHash(proof))) return Error(401,"unauthorized");
                         if (pending!=null && pending.Status=="pending") return Error(429,"busy");
                         long decisionUntil=proofUntil; proofHash=null; proofUntil=0;
-                        if (store.Identity.Phones.Count>=8 || store.Identity.Phones.Any(x=>x.Id==id)) return Json(200,Pair("denied"));
+                        if (store.Identity.Phones.Count>=8 && !store.Identity.Phones.Any(x=>x.Id==id)) return Json(200,Pair("denied"));
                         pending=new Pending { Id=id, Name=label, Hash=MediaPcWire.TokenHash(secret), Status="pending", Until=decisionUntil };
                     }
                     Notify(); return Json(200,Pair("pending"));
@@ -575,9 +579,10 @@ namespace AppShelf
                 using(var ssl=new SslStream(socket.GetStream(),false))
                 {
                     await ssl.AuthenticateAsServerAsync(cert,false,SslProtocols.Tls12,false).ConfigureAwait(false);
-                    Request r;
+                    Request r=null;
                     try { r=await ReadRequest(ssl,deadline.Token).ConfigureAwait(false); }
-                    catch(InvalidDataException) { await Respond(ssl,MediaPcProtocol.Error(400,"invalid"),deadline.Token).ConfigureAwait(false); return; }
+                    catch(InvalidDataException) { }
+                    if (r==null) { await Respond(ssl,MediaPcProtocol.Error(400,"invalid"),deadline.Token).ConfigureAwait(false); return; }
                     if (!Running || !stillPrivate()) return;
                     var response=await protocol.Route(r.Method,r.Path,r.Client,r.Credential,r.Body,deadline.Token).ConfigureAwait(false);
                     await Respond(ssl,response,deadline.Token).ConfigureAwait(false);

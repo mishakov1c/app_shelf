@@ -161,6 +161,8 @@ namespace AppShelf
                     Check(reopened.Pin==pin&&reopened.Identity.PcId==pc&&reopened.Identity.Phones.Count==1&&reopened.Identity.Phones[0].CredentialHash==MediaPcWire.TokenHash(secret),"local identity persistence");
                 Check(MediaPcWire.SameSubnet(IPAddress.Parse("192.168.1.10"),IPAddress.Parse("192.168.1.199"),IPAddress.Parse("255.255.255.0")),"private same subnet");
                 Check(!MediaPcWire.SameSubnet(IPAddress.Parse("192.168.1.10"),IPAddress.Parse("192.168.2.1"),IPAddress.Parse("255.255.255.0")),"different subnet rejected");
+                Check(MediaPcWire.Label(" A\u202e\tB\u2066 ",64)=="A B","format/whitespace normalized");
+                Check(!MediaPcWire.IsUuid("00000000-0000-0000-0000-000000000000"),"nil UUID denied");
                 Check(!MediaPcWire.IsPrivate(IPAddress.Parse("8.8.8.8"))&&!MediaPcWire.IsPrivate(IPAddress.Loopback),"external/loopback production denied");
                 Console.WriteLine("PASS PW010: actual TLS loopback, pinned leaf, encrypted local identity, approval/revoke, leases, replay, stale source and capability checks; synthetic players only.");
             }
