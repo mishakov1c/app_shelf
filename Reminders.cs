@@ -5569,6 +5569,7 @@ namespace AppShelf
                     case "skip": icon = "skip-forward"; break;
                     case "details": icon = "info"; break;
                     case "edit": case "edit-series": icon = "pencil"; break;
+                    case "to-inbox": icon = "list"; break;
                     case "disable": icon = "bell-off"; break;
                     case "delete": icon = "trash-2"; break;
                 }
@@ -5732,7 +5733,11 @@ namespace AppShelf
                 menu.Items.Add(PlanMenuHeading(UiLanguage.T("Срабатывание", "Occurrence"), false, palette));
             }
             bool writable = CanMovePlanSlot(slot, now);
-            bool toInbox = writable && !recurring && EligibleForInbox(slot.Expected);
+            // The root snapshot is authoritative: a detached row is never itself
+            // converted. The entire series can be converted explicitly from its
+            // still-current occurrence, with the type transition rotating its epoch.
+            ReminderItem inboxTarget = recurring ? slot.Parent ?? slot.Expected : slot.Expected;
+            bool toInbox = writable && EligibleForInbox(inboxTarget);
             if (writable)
             {
                 AddPlanMenuItem(menu, "complete", UiLanguage.T("Выполнить дело", "Complete task"),
@@ -5774,10 +5779,14 @@ namespace AppShelf
                     UiLanguage.T("Редактировать напоминание", "Edit reminder"),
                     delegate { RunPlanSeriesCommand(slot, x => EditFromPlan(slot)); });
                 // Inbox changes the reminder itself, not its notification occurrence.
-                // Retain the original applicability, including the exact selected snapshot.
+                // Revalidate the exact selected snapshot before acting on its root.
                 if (toInbox)
-                    AddPlanMenuItem(menu, "to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
-                        delegate { if (!ReturnToInbox(slot.Expected)) ShowInboxMutationError(slot.Expected); });
+                    AddPlanMenuItem(menu, "to-inbox", InboxConversionLabel(inboxTarget),
+                        delegate
+                        {
+                            if (!CanMovePlanSlot(slot, DateTime.Now)) { ShowPlanFailure(slot); return; }
+                            if (!ReturnToInbox(inboxTarget)) ShowInboxMutationError(inboxTarget);
+                        });
                 if (edit != null && today)
                 {
                     AddPlanMenuItem(menu, "disable", recurring ? UiLanguage.T("Выключить серию", "Disable series") :
@@ -7545,6 +7554,7 @@ namespace AppShelf
                 ReminderItem live;
                 if (old.TryGetValue(row.Id, out live))
                 {
+                    old.Remove(row.Id);
                     if (live.ScheduleEpoch != row.ScheduleEpoch || ReminderStore.IsInbox(row))
                         _dismissedReminderAlertIds.Remove(row.Id);
                     if (!Object.ReferenceEquals(live, row)) live.ApplyFrom(row);
@@ -7552,6 +7562,9 @@ namespace AppShelf
                 }
                 else previous.Add(row);
             }
+            // A series conversion removes its obsolete detached rows. Their
+            // dismissal tokens must not survive the successful type transition.
+            foreach (string removed in old.Keys) _dismissedReminderAlertIds.Remove(removed);
             RefreshReminderViewsAfterMutation();
             return true;
         }
@@ -7567,12 +7580,45 @@ namespace AppShelf
 
         private static bool EligibleForInbox(ReminderItem row)
         {
-            return row != null && !ReminderStore.IsInbox(row) && ReminderStore.IsValid(row) &&
-                row.Repeat == "once" && String.IsNullOrEmpty(row.ParentId) && !row.AwaitingRestoreCheck &&
-                !row.SyncLocalOnly && row.ExplicitlyActive != false &&
-                (!ReminderStore.IsTaskClosed(row) || row.SkipReason == "dayEnded") &&
+            if (row == null || ReminderStore.IsInbox(row) || !ReminderStore.IsValid(row) ||
+                !String.IsNullOrEmpty(row.ParentId) || row.AwaitingRestoreCheck || row.SyncLocalOnly ||
+                row.ExplicitlyActive == false) return false;
+            if (row.Repeat != "once")
+                return row.Active && ReminderStore.IsReminderEnabled(row) && !ReminderStore.IsTaskClosed(row);
+            return (!ReminderStore.IsTaskClosed(row) || row.SkipReason == "dayEnded") &&
                 (ReminderStore.IsReminderEnabled(row) || row.PendingAlert ||
                     row.TaskCompleted == false && row.OnceDeliveryConsumed == true || row.SkipReason == "dayEnded");
+        }
+
+        private static string InboxConversionLabel(ReminderItem root)
+        {
+            return root.Repeat != "once" ? UiLanguage.T("Всю серию в Inbox", "Move entire series to Inbox") :
+                UiLanguage.T("В Inbox", "Move to Inbox");
+        }
+
+        private static string InboxConversionPrompt(ReminderItem root)
+        {
+            return root.Repeat != "once" ?
+                UiLanguage.T("Перенести всю серию в Inbox? Повторения и назначенные сроки будут отменены.",
+                    "Move the entire series to Inbox? Recurrences and scheduled deadlines will be cancelled.") :
+                UiLanguage.T("Перенести в Inbox? Срок и уведомление будут сняты.",
+                    "Move to Inbox? The due date and notification will be cancelled.");
+        }
+
+        private bool SameInboxConversionChildren(ReminderItem root, List<ReminderItem> children)
+        {
+            return _reminderDocument != null &&
+                _reminderDocument.Reminders.FindAll(x => x.ParentId == root.Id).Count == children.Count &&
+                !children.Exists(x => CurrentReminder(x) == null);
+        }
+
+        private static void RetireConvertedSeriesChildren(ReminderDocument pending, ReminderItem root)
+        {
+            // The new Inbox root gets a fresh scheduleEpoch. Removing all old
+            // projections rather than creating per-slot tombstones is intentional:
+            // the existing sync envelope carries the generation change atomically.
+            if (root != null && root.Repeat != "once")
+                pending.Reminders.RemoveAll(x => x.ParentId == root.Id);
         }
 
         // Keep the one confirmed intent while the network pass owns the
@@ -7612,14 +7658,18 @@ namespace AppShelf
         private bool ReturnToInbox(ReminderItem expected)
         {
             if (!CanEditInboxGate() || !EligibleForInbox(expected) || CurrentReminder(expected) == null) return false;
-            if (!ConfirmReminderAction(ReminderDialogOwner(), UiLanguage.T("Перенести в Inbox? Срок и уведомление будут сняты.",
-                "Move to Inbox? The due date and notification will be cancelled."), UiLanguage.T("В Inbox", "Move to Inbox"))) return true;
+            // Modal confirmation permits dispatch/sync; preserve the exact root
+            // and child set the user agreed to retire, not a later series edit.
+            var children = _reminderDocument.Reminders.FindAll(x => x.ParentId == expected.Id).ConvertAll(x => x.Copy());
+            if (!ConfirmReminderAction(ReminderDialogOwner(), InboxConversionPrompt(expected), UiLanguage.T("В Inbox", "Move to Inbox"))) return true;
             if (Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0 && !WaitForReminderExchange()) return true;
             var live = CurrentReminder(expected);
-            if (live == null || !EligibleForInbox(live) || !CanMutateInbox()) return false;
+            if (live == null || !EligibleForInbox(live) || !CanMutateInbox() ||
+                !SameInboxConversionChildren(expected, children)) return false;
             var pending = _reminderDocument.Stage();
             pending.Reminders[pending.Reminders.IndexOf(live)] = NewInboxItem(live.Id, live.Title,
                 RankForInboxInsertion(pending, null, OrderedInbox(pending).Count), live);
+            RetireConvertedSeriesChildren(pending, live);
             return CommitInboxDocument(pending);
         }
 
@@ -7789,7 +7839,7 @@ namespace AppShelf
             remove.Foreground = palette.Wrong;
             menu.Items.Add(editAction);
             if (!disabled && EligibleForInbox(expected))
-                menu.Items.Add(ActiveReminderMenuItem("reminder-to-inbox", UiLanguage.T("В Inbox", "Move to Inbox"),
+                menu.Items.Add(ActiveReminderMenuItem("reminder-to-inbox", InboxConversionLabel(expected),
                     delegate { if (!ReturnToInbox(expected)) ShowInboxMutationError(expected); }));
             menu.Items.Add(toggle);
             menu.Items.Add(new Separator());
@@ -8564,7 +8614,9 @@ namespace AppShelf
                 inboxChoice.IsEnabled = CanEditInboxGate();
                 inboxHint.Visibility = inboxMode || !inboxChoice.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
                 inboxHint.Text = !inboxChoice.IsEnabled ? InboxBlockedMessage() : expected != null && !initialInbox ?
-                    UiLanguage.T("Срок и уведомление будут отменены.", "The due date and notification will be cancelled.") :
+                    (expected.Repeat != "once" ? UiLanguage.T("Повторения и назначенные сроки будут отменены.",
+                        "Recurrences and scheduled deadlines will be cancelled.") :
+                        UiLanguage.T("Срок и уведомление будут отменены.", "The due date and notification will be cancelled.")) :
                     UiLanguage.T("Дело появится в Inbox без уведомления.", "The task will appear in Inbox without an alert.");
                 System.Windows.Automation.AutomationProperties.SetItemStatus(scheduledChoice,inboxMode?"":UiLanguage.T("Выбрано","Selected"));
                 System.Windows.Automation.AutomationProperties.SetItemStatus(inboxChoice,inboxMode?UiLanguage.T("Выбрано","Selected"):"");
@@ -8963,13 +9015,11 @@ namespace AppShelf
                                 if (!EligibleForInbox(expected)) return;
                                 if (!inboxConversionConfirmed)
                                 {
-                                    if (!ConfirmReminderAction(dialog,UiLanguage.T("Перенести в Inbox? Срок и уведомление будут сняты.",
-                                        "Move to Inbox? The due date and notification will be cancelled."),UiLanguage.T("В Inbox","Move to Inbox"))) return;
+                                    if (!ConfirmReminderAction(dialog, InboxConversionPrompt(expected), UiLanguage.T("В Inbox", "Move to Inbox"))) return;
                                     inboxConversionConfirmed=true;
                                 }
                                 var live=CurrentReminder(expected);
-                                if (live==null||_reminderDocument.Reminders.FindAll(x=>x.ParentId==expected.Id).Count!=expectedChildren.Count||
-                                    expectedChildren.Exists(x=>CurrentReminder(x)==null))
+                                if (live==null || !SameInboxConversionChildren(expected, expectedChildren))
                                 { inboxConversionConfirmed=false; showError(saveError,save,ChangedTaskMessage(),true); return; }
                                 existing=live;
                                 if(Interlocked.CompareExchange(ref _reminderSyncBusy,0,0)!=0) { deferSave(); return; }
@@ -8978,7 +9028,12 @@ namespace AppShelf
                             edited.InboxRank = RankForInboxInsertion(pending,null,OrderedInbox(pending).Count);
                         }
                         if (existing == null) pending.Reminders.Add(edited);
-                        else pending.Reminders[pending.Reminders.IndexOf(existing)] = edited;
+                        else
+                        {
+                            pending.Reminders[pending.Reminders.IndexOf(existing)] = edited;
+                            if (ReminderStore.IsInbox(edited) && !initialInbox)
+                                RetireConvertedSeriesChildren(pending,existing);
+                        }
                         if (!CommitInboxDocument(pending))
                         { inboxConversionConfirmed=false; showError(saveError,save,ChangedTaskMessage(),true); return; }
                         saved = true; dialog.Close(); return;

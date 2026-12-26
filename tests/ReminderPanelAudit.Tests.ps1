@@ -2088,6 +2088,21 @@ public static partial class IndependentAudit
         }
     }
 
+    private static void AssertInboxMenuIcon(ContextMenu menu)
+    {
+        var transfer=PlanMenuItem(menu,"to-inbox");
+        var details=PlanMenuItem(menu,"details");
+        var icon=transfer==null?null:transfer.Icon as Viewbox;
+        var reference=details==null?null:details.Icon as Viewbox;
+        Assert(icon!=null && reference!=null && icon.Width==16 && icon.Height==16,
+            "Inbox command lacks the normal 16 DIP action icon");
+        var path=Controls<System.Windows.Shapes.Path>(icon).Single();
+        var other=Controls<System.Windows.Shapes.Path>(reference).Single();
+        Assert(Object.Equals(path.Tag,"Lucide:list") && Object.ReferenceEquals(path.Data,LucideIcons.GeometryFor("list")) &&
+            Object.Equals(((SolidColorBrush)path.Stroke).Color,((SolidColorBrush)other.Stroke).Color),
+            "Inbox command must reuse the existing list icon and same menu palette");
+    }
+
     private static void CompactAuditDefects()
     {
         DateTime previous=Now,day=new DateTime(2026,12,14);
@@ -2127,8 +2142,12 @@ public static partial class IndependentAudit
             Assert(action.ContextMenu.IsOpen && row.ContextMenu==action.ContextMenu &&
                 Controls<MenuItem>(action.ContextMenu).Any(x=>AutomationProperties.GetAutomationId(x)=="plan-complete"),
                 "Carried row lacks exact occurrence actions in the shared popup");
+            AssertInboxMenuIcon(action.ContextMenu);
             if(!String.IsNullOrEmpty(evidence))
+            {
                 PictureReminderPopup(w,action.ContextMenu,evidence,"reminder-widget-ordinary-popup");
+                PictureReminderPopup(w,action.ContextMenu,evidence,"reminder-widget-inbox-icon-dark");
+            }
             action.ContextMenu.IsOpen=false; Drain();
             WidgetTitleClick(WidgetControl<TextBlock>(row,"title")); Drain();
             var list=(Window)Get(w,"_remindersWindow");
@@ -2222,6 +2241,7 @@ public static partial class IndependentAudit
                         menu.Items.IndexOf(details)<menu.Items.IndexOf(heading)&&menu.Items.IndexOf(heading)<menu.Items.IndexOf(transfer)&&
                         menu.Items.IndexOf(transfer)<menu.Items.IndexOf(delete),
                         "Move to Inbox must be in reminder group, after details and before deletion: "+view);
+                    AssertInboxMenuIcon(menu);
                     if(view=="Сегодня"&&title==once.Title&&!String.IsNullOrEmpty(evidence))
                         PictureReminderPopup(list,menu,evidence,"reminder-widget-dc2-menu");
                     menu.IsOpen=false;Drain();
@@ -2229,7 +2249,12 @@ public static partial class IndependentAudit
                 foreach(string title in new[]{recurring.Title,"Audit dc-moved","Audit dc-snoozed"})
                 {
                     var menu=OpenPlanMenu(list,title);
-                    Assert(PlanMenuItem(menu,"to-inbox")==null,"Move to Inbox leaked into series or detached occurrence: "+title);
+                    var transfer=PlanMenuItem(menu,"to-inbox");
+                    var heading=menu.Items.OfType<MenuItem>().Single(x=>AutomationProperties.GetName(x)=="Серия");
+                    Assert(transfer!=null && Object.Equals(transfer.Header,"Всю серию в Inbox") &&
+                        menu.Items.IndexOf(heading)<menu.Items.IndexOf(transfer),
+                        "Recurring or detached occurrence must explicitly target the whole series: "+title);
+                    AssertInboxMenuIcon(menu);
                     menu.IsOpen=false;Drain();
                 }
                 Assert(!Controls<Border>(list).Any(x=>Object.Equals(x.Tag,closed.Id)||Object.Equals(x.Tag,disabled.Id)),
@@ -3893,6 +3918,7 @@ public static partial class IndependentAudit
             Assert(floatingMore.ContextMenu.IsOpen &&
                 Controls<MenuItem>(floatingMore.ContextMenu).Any(x=>AutomationProperties.GetAutomationId(x)=="plan-complete"),
                 "Compact view lacks the shared occurrence action popup");
+            AssertInboxMenuIcon(floatingMore.ContextMenu);
             string compactEvidence=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
             if(!String.IsNullOrEmpty(compactEvidence)) {
                 Directory.CreateDirectory(compactEvidence);
@@ -3916,6 +3942,13 @@ public static partial class IndependentAudit
             Assert(ring != null && InteractionContrast(((SolidColorBrush)ring.BorderBrush).Color,
                 ((SolidColorBrush)desktop.Background).Color) >= 3,
                 "The idle ring is not visible against the ordinary light widget");
+            var lightRow=Controls<Border>(Floater<ScrollViewer>(desktop,"FloatingTodayScroll")).First(b=>Object.Equals(b.Tag,"FloatingTaskRow"));
+            var lightMore=Controls<Button>(lightRow).Single(x=>AutomationProperties.GetAutomationId(x)=="floating-reminder-more");
+            WidgetMouse((Grid)lightRow.Child,UIElement.MouseEnterEvent);Click(lightMore);Drain();
+            AssertInboxMenuIcon(lightMore.ContextMenu);
+            if(!String.IsNullOrEmpty(compactEvidence))
+                PictureReminderPopup(desktop,lightMore.ContextMenu,compactEvidence,"reminder-widget-inbox-icon-light");
+            lightMore.ContextMenu.IsOpen=false;Drain();
             desktop.Close(); Drain();
 
             Call(w, "ShowMiniShelf"); Drain();
@@ -4286,6 +4319,125 @@ public static partial class IndependentAudit
         finally { modal=null; if(w!=null)w.Close(); Drain(); Now=previous; }
     }
 
+    private static void SeriesInboxLifecycle()
+    {
+        DateTime previous=Now;MainWindow w=null;Now=new DateTime(2026,12,24,8,0,0);
+        try
+        {
+            w=Open(UiLanguage.Russian,true);w.Width=930;w.Height=720;Drain();
+            var ws=(PluginWidgetWorkspace)Get(w,"_pluginWidgets");
+            Click(AddButton);MenuItemByName(MenuItemByName(AddMenu,"Встроенный виджет"),"Напоминания")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));AddMenu.IsOpen=false;Drain();
+            var card=ReminderCard(ws);
+            var series=Item("series-inbox",true,"daily",Now.Date.AddHours(10));
+            series.Title="Зарядка";series.ExplicitlyActive=true;
+            ReminderItem advanced;
+            var snoozed=MainWindow.DetachFutureSlot(series,Now.Date.AddHours(10),"reschedule",Now.Date.AddHours(10).AddMinutes(30),out advanced);
+            Assert(snoozed!=null&&advanced!=null,"Unable to seed snoozed occurrence");
+            series=advanced;
+            var moved=MainWindow.DetachFutureSlot(series,Now.Date.AddDays(1).AddHours(10),"reschedule",Now.Date.AddHours(12),out advanced);
+            Assert(moved!=null&&advanced!=null,"Unable to seed moved occurrence");
+            moved.Snoozed=false;moved.MovedByUser=true;series=advanced;
+            var unrelated=Item("series-inbox-control",true,"once",Now.Date.AddDays(10).AddHours(10));
+            unrelated.Title=series.Title;
+            Live(w).Reminders.AddRange(new[]{series,snoozed,moved,unrelated});
+            ReminderStore.Save(Live(w));Call(w,"UpdateReminderList");Drain();
+            AssertWidgetToday(w,card,2,0);
+            CheckSeriesMenuFromWidget(w,card,"10:30",false);
+            Assert(!ReminderStore.IsInbox(Live(w).Reminders.Single(x=>x.Id==series.Id))&&
+                Live(w).Reminders.Count==4,"Cancelling whole-series confirmation mutated reminders");
+            var expected=Live(w).Reminders.Single(x=>x.Id==series.Id).Copy();
+            Assert(!(bool)Call(w,"ReturnToInbox",moved.Copy()),"Detached occurrence accepted as independent Inbox item");
+
+            // The child changes while the confirmation is open. A stale
+            // confirmation must not dispose the newly edited projection.
+            modal=delegate(Window d) {
+                var pending=Live(w).Stage();var child=pending.Reminders.Single(x=>x.Id==moved.Id).Copy();
+                child.DueLocal=ReminderStore.ToValue(Now.Date.AddHours(12).AddMinutes(5));
+                pending.Reminders[pending.Reminders.FindIndex(x=>x.Id==moved.Id)]=child;
+                ReminderStore.Save(pending);Call(w,"ReloadRemindersAfterCloudSync");Drain();
+                Click(Button(d,"В Inbox"));
+            };
+            Assert(!(bool)Call(w,"ReturnToInbox",expected),"Stale confirmed series discarded changed child");
+            modal=null;Assert(Live(w).Reminders.Single(x=>x.Id==moved.Id).DueLocal==ReminderStore.ToValue(Now.Date.AddHours(12).AddMinutes(5)),
+                "Concurrent child edit discarded");
+            Call(w,"UpdateReminderList");Drain();
+            var pendingIds=(List<string>)Get(w,"_pendingReminderIds");
+            var pendingNames=(List<string>)Get(w,"_pendingReminderNames");
+            pendingIds.Add(snoozed.Id);pendingNames.Add(snoozed.Title);
+            CheckSeriesMenuFromWidget(w,card,"10:30",true);
+            var inbox=Live(w).Reminders.Single(x=>x.Id==series.Id);
+            Assert(ReminderStore.IsInbox(inbox)&&inbox.Title==series.Title&&inbox.Repeat=="once"&&inbox.DueLocal==null&&
+                !inbox.Active&&!inbox.PendingAlert&&!String.IsNullOrEmpty(inbox.ScheduleEpoch)&&
+                Live(w).Reminders.Count==2&&!Live(w).Reminders.Any(x=>x.ParentId==series.Id)&&
+                Live(w).Reminders.Single(x=>x.Id==unrelated.Id).SameState(unrelated)&&pendingIds.Count==0,
+                "Series to Inbox must atomically preserve root and unrelated item, remove every child and pending alert");
+            Assert(!(bool)Call(w,"ReturnToInbox",expected),"Repeated stale conversion duplicated or changed Inbox root");
+            AssertWidgetToday(w,card,0,0);
+            Assert(MainWindow.BuildWeekPlan(Live(w),Now.Date,Now.Date,Now).Days.All(d=>d.Slots.All(x=>x.SeriesId!=series.Id)),
+                "Converted series leaked into Week");
+            string inboxEpoch=inbox.ScheduleEpoch;
+            var fresh=Now.Date.AddDays(4).AddHours(14);
+            Assert((bool)Call(w,"AssignInboxTask",inbox.Copy(),fresh),"Schedule back failed");
+            var once=Live(w).Reminders.Single(x=>x.Id==series.Id);
+            Assert(!ReminderStore.IsInbox(once)&&once.Repeat=="once"&&once.ScheduleEpoch!=inboxEpoch&&
+                once.DueLocal==ReminderStore.ToValue(fresh)&&!Live(w).Reminders.Any(x=>x.ParentId==series.Id),
+                "Schedule back resurrected the old series");
+            Now=Now.Date.AddDays(2).AddHours(13);
+            Call(w,"CheckDueReminders");Call(w,"RecoverUnacknowledgedReminders");Drain();
+            Assert(pendingIds.Count==0&&Get(w,"_reminderAlertWindow")==null,
+                "Old converted recurring notifications resurrected");
+
+            // A separate series converts through its ordinary editor.
+            var editorSeries=Item("series-editor",true,"daily",Now.Date.AddDays(2).AddHours(11));
+            editorSeries.ExplicitlyActive=true;
+            Live(w).Reminders.Add(editorSeries);ReminderStore.Save(Live(w));
+            int confirmations=0;
+            modal=delegate(Window d) {
+                var chooser=Controls<Button>(d).FirstOrDefault(x=>AutomationProperties.GetAutomationId(x)=="reminder-inbox-mode");
+                if(chooser!=null)
+                {
+                    Assert(chooser.IsVisible&&chooser.IsEnabled,"Series editor hides Inbox conversion");
+                    Click(chooser);Click(Button(d,"Сохранить"));
+                }
+                else
+                {
+                    confirmations++;
+                    Assert(Controls<TextBlock>(d).Any(x=>x.Text.Contains("Перенести всю серию в Inbox?")),
+                        "Editor confirmation does not name the whole series");
+                    Click(Button(d,"В Inbox"));
+                }
+            };
+            Call(w,"ShowReminderEditor",editorSeries,null,true,false);Drain();modal=null;
+            Assert(confirmations==1&&ReminderStore.IsInbox(Live(w).Reminders.Single(x=>x.Id==editorSeries.Id)),
+                "Series editor conversion failed or asked more than once");
+        }
+        finally{modal=null;if(w!=null)w.Close();Drain();Now=previous;}
+    }
+
+    private static void CheckSeriesMenuFromWidget(MainWindow w, MainWindow.ReminderWidgetCard card, string time, bool confirm)
+    {
+        var row=Controls<Grid>(card).Single(x=>AutomationProperties.GetAutomationId(x)=="reminder-widget-row"&&
+            WidgetControl<TextBlock>(x,"time").Text==time);
+        var more=WidgetControl<Button>(row,"open-row");WidgetMouse(row,UIElement.MouseEnterEvent);Click(more);Drain();
+        var menu=more.ContextMenu;var transfer=PlanMenuItem(menu,"to-inbox");
+        Assert(transfer!=null&&Object.Equals(transfer.Header,"Всю серию в Inbox"),"Widget did not name whole series");
+        AssertInboxMenuIcon(menu);
+        int confirmations=0;
+        string path=Environment.GetEnvironmentVariable("APPSHELF_WIDGET_CI_IMAGES");
+        if(!String.IsNullOrEmpty(path)&&confirm)PictureReminderPopup(w,menu,path,"reminder-widget-series-inbox-menu");
+        menu.IsOpen=false;Drain();
+        modal=delegate(Window d) {
+            confirmations++;
+            Assert(Controls<TextBlock>(d).Any(x=>x.Text=="Перенести всю серию в Inbox? Повторения и назначенные сроки будут отменены."),
+                "Series confirmation lacks cancellation description");
+            if(!String.IsNullOrEmpty(path)&&confirm)Picture((FrameworkElement)VisualTreeHelper.GetParent((FrameworkElement)d.Content),d.Background,path,"reminder-widget-series-inbox-confirm");
+            Click(Button(d,confirm?"В Inbox":"Отмена"));
+        };
+        transfer.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Drain();modal=null;
+        Assert(confirmations==1,"Series conversion must ask exactly once");
+    }
+
     private static void WaitAuditFrame(Func<bool> finished)
     {
         var frame=new DispatcherFrame(); DateTime until=DateTime.UtcNow.AddSeconds(5);
@@ -4577,6 +4729,7 @@ public static partial class IndependentAudit
         FluentUi.Install(app);
         TodayCases();
         Case("REM-002 Inbox: native quick add, order, due conversion, backup, completion and editor", InboxNativeLifecycle);
+        Case("REM-002 Inbox: whole series from real Today widget and editor, cancel/stale/repeat, same ID and retired alerts", SeriesInboxLifecycle);
         Case("REM-002 deferred ordinary editor: independent reload, actual same-item change, one conversion confirmation", DeferredReminderEditor);
         Case("REM-002 conflict dialog: explicit selection, changed fields, unavailable explanations, both themes and compact 125%", ConflictDialogEvidence);
         Case("Floating views: actual menu, shared state, optional pin, two/one/zero rows and 125/150 placement", FloatingViews);

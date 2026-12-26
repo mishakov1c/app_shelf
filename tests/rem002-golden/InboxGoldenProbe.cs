@@ -128,6 +128,67 @@ internal static class InboxGoldenProbe
         sync.ConfirmFirstSync(sync.PrepareFirstSync(path+".backup"));sync.Synchronize();return db;
     }
     private static ReminderDocument Read(SqliteReminderStore db){long ignored;return db.ReadSnapshot(out ignored);}
+    private static ReminderItem SyntheticSeries(string id,string title,DateTime anchor,string epoch) {
+        return new ReminderItem {Id=id,Title=title,Repeat="daily",DueLocal=ReminderStore.ToValue(anchor),
+            SyncAnchorLocal=ReminderStore.ToValue(anchor),Kind="scheduled",ScheduleEpoch=epoch,
+            Active=true,ExplicitlyActive=true,TaskCompleted=false};
+    }
+    private static void SeriesInboxSimulation(SqliteReminderStore a,SqliteReminderStore b,ReminderSyncClient x,ReminderSyncClient y) {
+        const string id="series-inbox-pair",controlId="series-inbox-control",title="Зарядка";
+        const string oldEpoch="00000000-0000-4000-8000-000000000031",
+            inboxEpoch="00000000-0000-4000-8000-000000000032",onceEpoch="00000000-0000-4000-8000-000000000033";
+        var day=new DateTime(2035,2,8);
+        var series=SyntheticSeries(id,title,day.AddHours(10),oldEpoch);
+        ReminderItem next;
+        var snoozed=MainWindow.DetachFutureSlot(series,day.AddHours(10),"reschedule",day.AddHours(10).AddMinutes(30),out next);
+        Check(snoozed!=null&&next!=null,"synthetic inbox series snoozed setup");
+        series=next;
+        var moved=MainWindow.DetachFutureSlot(series,day.AddDays(1).AddHours(10),"reschedule",day.AddDays(1).AddHours(14),out next);
+        Check(moved!=null&&next!=null,"synthetic inbox series moved setup");
+        moved.Snoozed=false;moved.MovedByUser=true;series=next;
+        var doc=Read(a);doc.Version=2;doc.Reminders.AddRange(new[]{series,snoozed,moved,
+            new ReminderItem{Id=controlId,Title=title,Repeat="once",Active=true,ExplicitlyActive=true,
+            DueLocal=ReminderStore.ToValue(day.AddDays(20).AddHours(9))}});
+        a.Save(doc);x.Synchronize();y.Synchronize();
+        var peerBefore=Read(b);Check(peerBefore.Reminders.Count(r=>r.ParentId==id)==2,"peer did not materialize old moved/snoozed children");
+        // B edits an old moved occurrence offline. A sees only its prior
+        // confirmed series and replaces the root with fresh Inbox epoch.
+        var edited=peerBefore.Reminders.Single(r=>r.Id==moved.Id);
+        edited.DueLocal=ReminderStore.ToValue(day.AddDays(1).AddHours(15));
+        b.Save(peerBefore);
+        Check(b.ReadPendingChanges(Int32.MaxValue).Any(r=>r.Collection=="reminder_occurrences"&&r.RecordId==moved.Id),
+            "offline old occurrence action not journalled");
+        doc=Read(a);var before=doc.Reminders.Single(r=>r.Id==id);
+        doc.Reminders[doc.Reminders.IndexOf(before)]=new ReminderItem{Id=id,Title=title,Kind="inbox",
+            ScheduleEpoch=inboxEpoch,InboxRank="2048",Repeat="once",Active=false,ExplicitlyActive=true,TaskCompleted=false};
+        doc.Reminders.RemoveAll(r=>r.ParentId==id);
+        a.Save(doc);
+        Check(a.ReadPendingChanges(Int32.MaxValue).Any(r=>r.Collection=="reminders"&&r.RecordId==id&&r.Payload!=null),
+            "root conversion missing from atomic outbox");
+        x.Synchronize();y.Synchronize();x.Synchronize();y.Synchronize();
+        foreach(var store in new[]{a,b}) {
+            var current=Read(store);var inbox=current.Reminders.Single(r=>r.Id==id);
+            Check(ReminderStore.IsInbox(inbox)&&inbox.Title==title&&inbox.Repeat=="once"&&inbox.DueLocal==null&&
+                !inbox.Active&&!inbox.PendingAlert&&inbox.ScheduleEpoch==inboxEpoch&&!current.Reminders.Any(r=>r.ParentId==id)&&
+                current.Reminders.Single(r=>r.Id==controlId).Title==title&&store.ReadPendingChanges(Int32.MaxValue).Count==0,
+                "series conversion failed to converge, old child resurrected or same-title control lost");
+        }
+        doc=Read(a);var item=doc.Reminders.Single(r=>r.Id==id);
+        var due=ReminderStore.ToValue(day.AddDays(4).AddHours(9));
+        doc.Reminders[doc.Reminders.IndexOf(item)]=new ReminderItem{Id=id,Title=title,Kind="scheduled",
+            Repeat="once",ScheduleEpoch=onceEpoch,DueLocal=due,SyncAnchorLocal=due,OriginalDueLocal=due,
+            Active=true,ExplicitlyActive=true,TaskCompleted=false,OnceDeliveryConsumed=false};
+        a.Save(doc);x.Synchronize();y.Synchronize();x.Synchronize();y.Synchronize();
+        foreach(var store in new[]{a,b}) {
+            var current=Read(store);var once=current.Reminders.Single(r=>r.Id==id);
+            Check(!ReminderStore.IsInbox(once)&&once.Repeat=="once"&&once.DueLocal==due&&
+                once.ScheduleEpoch==onceEpoch&&!once.PendingAlert&&!current.Reminders.Any(r=>r.ParentId==id)&&
+                current.Reminders.Single(r=>r.Id==controlId).Title==title&&store.ReadPendingChanges(Int32.MaxValue).Count==0,
+                "schedule back reanimated old epoch or failed to converge");
+        }
+        Console.WriteLine("PASS active-v3 recurring series to Inbox: atomically retired moved/snoozed children, offline old occurrence queue replay, same-title control, schedule back one-off and repeat sync");
+    }
+
     private static void Simulation(string basePath) {
         string dir=Path.Combine(basePath,"sim-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);ConfigStore.UseDataDirectory(dir);
         var root=new Cloud{Child=new Cloud()};
@@ -157,6 +218,7 @@ internal static class InboxGoldenProbe
         Check(a.ReadPendingChanges(Int32.MaxValue).Count==0&&
             Read(b).Reminders.Single(r=>r.Id==rid).Title=="Stale active listing","fresh gated retry did not converge");
         Console.WriteLine("PASS active gated stale listing holds queue and frozen bytes until verified inventory");
+        SeriesInboxSimulation(a,b,x,y);
         pending=Read(a);pending.Reminders.Single(r=>r.Id==rid).Title="Queued local rename";a.Save(pending);
         int pendingBefore=a.ReadPendingChanges(Int32.MaxValue).Count;Check(pendingBefore>0,"pending before stale v2");
         string space=ReminderSyncSpace.Decode(root.Files[ReminderSyncSpace.ObjectName]).SpaceId;
