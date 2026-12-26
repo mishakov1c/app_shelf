@@ -2150,8 +2150,8 @@ namespace AppShelf
                     case "cannot-apply": reason=UiLanguage.T("Действие нельзя безопасно применить к текущему расписанию.","The action cannot safely be applied to the current schedule."); break;
                     default: reason=UiLanguage.T("Не хватает подтверждения происхождения старого действия, чтобы безопасно выбрать вариант.","There is not enough proof of the old action to safely choose a version."); break;
                 }
-                return reason+" "+UiLanguage.T("Данные сохранены, остальные записи продолжают обмен. Без подтверждённых вариантов выбор недоступен.",
-                    "Data is retained; other records keep syncing. Choice is unavailable without verified versions.");
+                return reason+" "+UiLanguage.T("Данные сохранены, остальные записи продолжают обмен. Сначала выполните обмен на устройстве, где это действие или расписание уже было принято, затем повторите проверку здесь. Если появятся подтверждённые варианты, их можно будет выбрать.",
+                    "Data is retained; other records keep syncing. First sync the device that already accepted this action or schedule, then retry here. If verified versions become available, you can choose between them.");
             }
             if(row.HistoricalVariants!=null)
                 return UiLanguage.T("Старое срабатывание больше не входит в расписание, но в облаке остались разные варианты. Выберите, какой сохранить. Текущее расписание не изменится. Выбранный открытый вариант станет отдельным делом; остальные старые варианты будут закрыты.",
