@@ -12,12 +12,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: mishakov1c/app_shelf
-          ref: '460e059899c54fabd9ec6c9e3cc0e22df0fb5af4'
+          ref: '4d83ed615c2965691f0ef7887c23885db241df28'
           persist-credentials: false
       - name: Run exact candidate two-peer SQLite and causal conflict regression
         shell: powershell
         run: |
           $ErrorActionPreference='Stop'
-          if((git rev-parse HEAD) -ne '460e059899c54fabd9ec6c9e3cc0e22df0fb5af4') { throw 'wrong exact source' }
+          if((git rev-parse HEAD) -ne '4d83ed615c2965691f0ef7887c23885db241df28') { throw 'wrong exact source' }
           & powershell.exe -NoProfile -STA -File tests/rem002-golden/InboxGoldenProbe.ps1 -Repo $pwd.Path -Simulation
           if($LASTEXITCODE -ne 0){throw 'candidate native regression failed'}
