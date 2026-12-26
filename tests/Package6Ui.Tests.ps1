@@ -4393,7 +4393,7 @@ public static class Package6Tests
         Case("settings accordion and saved navigation", delegate {
             Seed("normal", 1); MainWindow w = Open(); try {
                 settings = delegate(Window d) {
-                    string[] main = { "windows", "appearance", "weather", "time", "sync", "collections", "updates", "data" };
+                    string[] main = { "windows", "appearance", "weather", "time", "sync", "devices", "collections", "updates", "data" };
                     string[] nested = { "appearance-tiles", "appearance-background", "appearance-panel" };
                     Dictionary<string, Button> headers = new Dictionary<string, Button>();
                     foreach (Button b in Controls<Button>(d))
@@ -4421,9 +4421,9 @@ public static class Package6Tests
                         "Main accordion is not using the reference dark fill");
                     StackPanel rows = frames[0].Child as StackPanel;
                     StackPanel nestedRows = subframes.Count == 1 ? subframes[0].Child as StackPanel : null;
-                    Assert(rows != null && rows.Children.Count == 15 && nestedRows != null &&
-                        nestedRows.Children.Count == 5 && dividers.Count == 9,
-                        "Expected eight main sections and three nested Appearance subsections");
+                    Assert(rows != null && rows.Children.Count == 17 && nestedRows != null &&
+                        nestedRows.Children.Count == 5 && dividers.Count == 10,
+                        "Expected nine main sections and three nested Appearance subsections");
                     foreach (string key in main) {
                         StackPanel caption = Section(d, key).Content as StackPanel;
                         System.Windows.Shapes.Path chevron = caption == null ? null :
