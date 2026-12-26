@@ -4337,7 +4337,7 @@ public static partial class IndependentAudit
             series=advanced;
             var moved=MainWindow.DetachFutureSlot(series,Now.Date.AddDays(1).AddHours(10),"reschedule",Now.Date.AddHours(12),out advanced);
             Assert(moved!=null&&advanced!=null,"Unable to seed moved occurrence");
-            moved.Snoozed=false;moved.MovedByUser=true;series=advanced;
+            moved.Snoozed=true;moved.MovedByUser=true;series=advanced;
             var unrelated=Item("series-inbox-control",true,"once",Now.Date.AddDays(10).AddHours(10));
             unrelated.Title=series.Title;
             Live(w).Reminders.AddRange(new[]{series,snoozed,moved,unrelated});

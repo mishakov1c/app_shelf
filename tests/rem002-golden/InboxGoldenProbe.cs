@@ -189,12 +189,18 @@ internal static class InboxGoldenProbe
         series=next;
         var moved=MainWindow.DetachFutureSlot(series,day.AddDays(1).AddHours(10),"reschedule",day.AddDays(1).AddHours(14),out next);
         Check(moved!=null&&next!=null,"synthetic inbox series moved setup");
-        moved.Snoozed=false;moved.MovedByUser=true;series=next;
+        // Actual move commands retain both legacy flags; projection maps
+        // MovedByUser + Snoozed to the wire state "moved".
+        moved.Snoozed=true;moved.MovedByUser=true;series=next;
+        Check(ReminderSlotAction.Project(moved,series,day.AddDays(1).AddHours(10)).State=="moved"&&
+            ReminderSlotAction.Project(snoozed,series,day.AddHours(10)).State=="snoozed","actual distinct native slot-state fixture");
         var doc=Read(a);doc.Version=2;doc.Reminders.AddRange(new[]{series,snoozed,moved,
             new ReminderItem{Id=controlId,Title=title,Repeat="once",Active=true,ExplicitlyActive=true,
             DueLocal=ReminderStore.ToValue(day.AddDays(20).AddHours(9))}});
         a.Save(doc);x.Synchronize();y.Synchronize();
-        var peerBefore=Read(b);Check(peerBefore.Reminders.Count(r=>r.ParentId==id)==2,"peer did not materialize old moved/snoozed children");
+        var peerBefore=Read(b);Check(peerBefore.Reminders.Count(r=>r.ParentId==id)==2&&
+            peerBefore.Reminders.Single(r=>r.Id==moved.Id).MovedByUser&&!peerBefore.Reminders.Single(r=>r.Id==snoozed.Id).MovedByUser,
+            "peer did not materialize distinct old moved/snoozed children");
         GuardAmbiguousSeries(Path.Combine(dir,"b.sqlite"),b,id);
         // B edits an old moved occurrence offline. A sees only its prior
         // confirmed series and replaces the root with fresh Inbox epoch.
@@ -277,7 +283,8 @@ internal static class InboxGoldenProbe
         ReminderItem next;
         var child=MainWindow.DetachFutureSlot(recurring,day.AddDays(1).AddHours(10),"reschedule",day.AddDays(1).AddHours(14),out next);
         Check(child!=null&&next!=null,"missed intermediate test child fixture");
-        child.Snoozed=false;child.MovedByUser=true;
+        child.Snoozed=true;child.MovedByUser=true;
+        Check(ReminderSlotAction.Project(child,next,day.AddDays(1).AddHours(10)).State=="moved","missed intermediate actual moved state");
         var doc=Read(a);doc.Version=2;doc.Reminders.AddRange(new[]{next,child});a.Save(doc);x.Synchronize();y.Synchronize();
         doc=Read(b);doc.Reminders.Single(r=>r.Id==child.Id).DueLocal=ReminderStore.ToValue(day.AddDays(1).AddHours(15));b.Save(doc);
         Check(b.ReadPendingChanges(Int32.MaxValue).Any(r=>r.RecordId==child.Id),"missed stage old occurrence queued");
