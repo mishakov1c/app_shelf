@@ -143,6 +143,7 @@ namespace AppShelf
             RenderOptions.SetBitmapScalingMode(qrImage,BitmapScalingMode.NearestNeighbor);
             System.Windows.Automation.AutomationProperties.SetName(qrImage,UiLanguage.T("QR-код подключения телефона","Phone pairing QR code"));
             layout.Children.Add(qrImage);
+            var pairHint=Text(UiLanguage.T("Сканируйте в PocketHub. Код действует 2 минуты.","Scan in PocketHub. Code expires in 2 minutes."),12,MutedBrush);pairHint.TextWrapping=TextWrapping.Wrap;pairHint.Visibility=Visibility.Collapsed;layout.Children.Add(pairHint);
             Button copy=ActionButton(UiLanguage.T("Копировать код подключения","Copy pairing code"),false); copy.Tag="MediaPcCopyPair"; copy.Visibility=Visibility.Collapsed; layout.Children.Add(copy);
             var pending=Text("",14,WhiteBrush); pending.Tag="MediaPcPending"; pending.TextWrapping=TextWrapping.Wrap; pending.Margin=new Thickness(0,10,0,4); layout.Children.Add(pending);
             var decision=new WrapPanel(); layout.Children.Add(decision);
@@ -163,8 +164,8 @@ namespace AppShelf
                 catch { /* Test-only assemblies need not carry embedded resources. */ }
             };
             Button done=ActionButton(UiLanguage.T("Закрыть","Close"),false); done.Margin=new Thickness(0,12,0,0); layout.Children.Add(done);
-            long pairUntil=0; string error="";
-            Action clearCode=delegate { uri.Text=""; uri.Visibility=Visibility.Collapsed; copy.Visibility=Visibility.Collapsed; qrImage.Source=null; qrImage.Visibility=Visibility.Collapsed; pairUntil=0; };
+            long pairUntil=0; string error=""; string displayedPending=null;
+            Action clearCode=delegate { uri.Text=""; uri.Visibility=Visibility.Collapsed; copy.Visibility=Visibility.Collapsed; qrImage.Source=null; qrImage.Visibility=Visibility.Collapsed; pairHint.Visibility=Visibility.Collapsed; pairUntil=0; };
             Action refresh=delegate
             {
                 bool running=MediaPcRunning;
@@ -178,6 +179,8 @@ namespace AppShelf
                 string name=running?_mediaPcProtocol.PendingName:null;
                 pending.Text=name==null?"":UiLanguage.T("Запрос подключения: ","Pairing request: ")+name;
                 accept.IsEnabled=deny.IsEnabled=name!=null;
+                if(name!=null && name!=displayedPending) { pending.BringIntoView(); accept.BringIntoView(); }
+                displayedPending=name;
                 string selected=devices.SelectedItem is MediaPcDevice?((MediaPcDevice)devices.SelectedItem).Id:null;
                 var list=_mediaPcProtocol!=null?_mediaPcProtocol.Phones:_mediaPcStore!=null?_mediaPcStore.Identity.Phones.Select(p=>new MediaPcDevice{Id=p.Id,Name=p.Name}).ToList():new List<MediaPcDevice>();
                 // Avoid resetting selection on every update.
@@ -212,9 +215,9 @@ namespace AppShelf
                     string proof=_mediaPcProtocol.BeginPair();
                     uri.Text="pockethub-media://pair?v=1&host="+_mediaPcStore.Identity.Address+"&port="+MediaPcWire.Port+
                         "&pc="+_mediaPcProtocol.PcId+"&pin="+_mediaPcStore.Pin+"&proof="+proof;
-                    uri.Visibility=copy.Visibility=Visibility.Visible;
+                    copy.Visibility=pairHint.Visibility=Visibility.Visible;
                     pairUntil=MediaPcWire.After(120);
-                    qrImage.Source=MediaPcQr.Image(uri.Text);qrImage.Visibility=Visibility.Visible;
+                    qrImage.Source=MediaPcQr.Image(uri.Text);qrImage.Visibility=Visibility.Visible;qrImage.BringIntoView();
                     error="";
                 }
                 catch { clearCode(); error=UiLanguage.T("Не удалось создать подключение.","Could not create pairing."); }

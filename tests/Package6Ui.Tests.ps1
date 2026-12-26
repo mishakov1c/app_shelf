@@ -55,6 +55,20 @@ try {
             if ($text.Split(@($idleSend), [StringSplitOptions]::None).Length -ne 2) { throw 'AntiIdle native input boundary missing.' }
             $text = $text.Replace($idleSend, 'GC.KeepAlive(_antiIdleGate);')
         }
+        if ($file -eq 'MediaPcRemoteUi.cs' -and $env:APPSHELF_PW010_UI_IMAGES) {
+            # Redirect only the test assembly to a disposable TLS loopback endpoint.
+            $text = $text.Replace('MediaPcInterface.PrivateInterfaces()', 'Package6Tests.MediaPcFixtureNetworks()')
+            $text = $text.Replace('!selected.StillPrivate()', '!Package6Tests.MediaPcFixtureAllowed(selected)')
+            $server = '(?s)_mediaPcServer=new MediaPcServer\(selected\.Address,MediaPcWire\.Port,_mediaPcStore\.Certificate,_mediaPcProtocol,\s*selected\.StillPrivate,delegate\(System\.Net\.IPAddress peer\) \{ return MediaPcWire\.SameSubnet\(selected\.Address,peer,selected\.Mask\); \}\);'
+            if ([regex]::Matches($text,$server).Count -ne 1) { throw 'PW010 loopback fixture boundary missing' }
+            $text = [regex]::Replace($text,$server,'_mediaPcServer=Package6Tests.MediaPcFixtureServer(_mediaPcStore.Certificate,_mediaPcProtocol);')
+            $dialog = 'timer.Start();refresh();w.ShowDialog();'
+            if (-not $text.Contains($dialog)) { throw 'PW010 actual dialog fixture boundary missing' }
+            $text = $text.Replace($dialog,'timer.Start();refresh();Package6Tests.MediaPcFixtureDialog(w,this);')
+            $confirm = '(?s)bool confirmed=MessageBox.Show\(w,UiLanguage.T\("Отозвать доступ этого телефона\?",.*?MessageBoxResult.Yes;'
+            if ([regex]::Matches($text,$confirm).Count -ne 1) { throw 'PW010 revoke confirmation fixture boundary missing' }
+            $text = [regex]::Replace($text,$confirm,'bool confirmed=true;')
+        }
         if ($file -eq 'PluginWidgetView.cs') {
             foreach ($pair in @(
                 @('return store.HasInstalledDirectory ? store.List() : new List<InstalledPlugin>();',
@@ -953,6 +967,74 @@ public static class Package6Tests
                 AddMenu.IsOpen = false;
                 Assert(FooterCard(w, "music") == null, "Menu enabled the module");
             } finally { w.Close(); UiLanguage.BeginSession(UiLanguage.Russian, "ru-RU"); }
+        });
+    }
+
+    internal static List<MediaPcInterface> MediaPcFixtureNetworks()
+    {
+        return new List<MediaPcInterface> { new MediaPcInterface { Name="Synthetic LAN",Adapter="11111111-2222-4333-8444-555555555555",
+            Network="22222222-3333-4444-8555-666666666666",Address=System.Net.IPAddress.Parse("192.168.42.20"),Mask=System.Net.IPAddress.Parse("255.255.255.0") } };
+    }
+    internal static bool MediaPcFixtureAllowed(MediaPcInterface selected) { return selected!=null&&selected.Name=="Synthetic LAN"; }
+    internal static MediaPcServer MediaPcFixtureServer(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate,MediaPcProtocol protocol)
+    {
+        return new MediaPcServer(System.Net.IPAddress.Loopback,0,certificate,protocol,()=>true,p=>System.Net.IPAddress.IsLoopback(p));
+    }
+    private static void CaptureMediaPc(Window dialog,string file)
+    {
+        dialog.UpdateLayout();
+        var view=(FrameworkElement)dialog.Content;
+        int width=(int)Math.Ceiling(view.ActualWidth),height=(int)Math.Ceiling(view.ActualHeight);
+        Assert(width>0&&height>0,"PW010 window layout");
+        var bmp=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+        bmp.Render(view);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bmp));
+        string directory=Environment.GetEnvironmentVariable("APPSHELF_PW010_UI_IMAGES");Directory.CreateDirectory(directory);
+        using(var output=File.Create(Path.Combine(directory,file+".png")))encoder.Save(output);
+    }
+    internal static void MediaPcFixtureDialog(Window dialog,MainWindow owner)
+    {
+        dialog.Show();Drain();
+        try
+        {
+            var enable=CloudTag<Button>(dialog,"MediaPcEnable");
+            Assert(enable.IsEnabled,"PW010 synthetic network available for explicit opt-in");
+            CaptureMediaPc(dialog,"pw010-opt-in");Click(enable);
+            var pair=CloudTag<Button>(dialog,"MediaPcBeginPair");
+            Assert(pair.IsEnabled,"PW010 authorized local endpoint started");Click(pair);
+            var qr=CloudTag<Image>(dialog,"MediaPcPairQr");
+            Assert(qr.IsVisible&&qr.Source!=null,"PW010 live QR image");
+            qr.BringIntoView();Drain();CaptureMediaPc(dialog,"pw010-pair-qr");
+            var uri=CloudTag<TextBox>(dialog,"MediaPcPairUri").Text;
+            Assert(uri.StartsWith("pockethub-media://pair?v=1&host=192.168.42.20&"),"PW010 synthetic URI");
+            string proof=uri.Substring(uri.LastIndexOf("&proof=",StringComparison.Ordinal)+7);
+            string id=MediaPcWire.Uuid(),secret=MediaPcWire.RandomToken();
+            var protocol=(MediaPcProtocol)Get(owner,"_mediaPcProtocol");
+            var request="{\"proof\":\""+proof+"\",\"clientId\":\""+id+"\",\"clientName\":\"Тестовый телефон\",\"credential\":\""+secret+"\"}";
+            var response=protocol.Route("POST",MediaPcWire.Prefix+"/pair/start",null,null,MediaPcWire.Utf8.GetBytes(request),System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+            Assert(response.Code==200,"PW010 synthetic pairing request pending");
+            Drain();var approve=CloudTag<Button>(dialog,"MediaPcApprove");
+            Assert(approve.IsEnabled,"PW010 pending explicit approval");
+            approve.BringIntoView();Drain();CaptureMediaPc(dialog,"pw010-approval");
+            Click(approve);var list=CloudTag<ListBox>(dialog,"MediaPcPhones");
+            Assert(list.Items.Count==1,"PW010 approved phone shown");
+            list.SelectedIndex=0;var revoke=CloudTag<Button>(dialog,"MediaPcRevoke");revoke.BringIntoView();Drain();
+            Assert(revoke.IsEnabled,"PW010 revoke visible");CaptureMediaPc(dialog,"pw010-paired-revoke");
+            Click(revoke);Assert(list.Items.Count==0,"PW010 explicit revoke removed phone");
+            Click(CloudTag<Button>(dialog,"MediaPcDisable"));
+            Assert(!pair.IsEnabled,"PW010 explicitly disabled access");
+        }
+        finally{dialog.Close();Drain();}
+    }
+    private static void TestMediaPcUi()
+    {
+        if(String.IsNullOrEmpty(Environment.GetEnvironmentVariable("APPSHELF_PW010_UI_IMAGES")))return;
+        Case("PW010 opt-in, in-memory QR, pending approval and revoke actual WPF dialog",delegate
+        {
+            Seed("compact",0);var config=Load();config.MusicEnabled=true;ConfigStore.Save(config);
+            var manager=new FakeMediaManager{Session=new FakeSession()};
+            var w=OpenWithMusic(manager.Open);
+            try { Call(w,"ShowMediaPcSettings",w);Drain(); }
+            finally {w.Close();Drain();}
         });
     }
 
@@ -2250,6 +2332,7 @@ public static class Package6Tests
         });
         TestRetiredWidget();
         TestMusic();
+        TestMediaPcUi();
         TestMusicLayouts();
         Case("music and weather share a workspace tint, not controls, menus or subscriptions", delegate {
             Seed("normal", 1);
