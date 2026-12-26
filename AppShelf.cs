@@ -12820,6 +12820,11 @@ namespace AppShelf
                     "The current Windows source. You can add the widget separately even with the indicator hidden.")
             };
             layout.Children.Add(musicModule);
+            Button remoteMedia = ActionButton(UiLanguage.T("Медиа ПК с часов", "PC media from watch"), false);
+            remoteMedia.Tag = "MediaPcSettingsEntry";
+            remoteMedia.Margin = new Thickness(0, 0, 0, 8);
+            remoteMedia.Click += delegate { ShowMediaPcSettings(dialog); };
+            layout.Children.Add(remoteMedia);
             // Retain a style donor for the other settings selectors, not a visible mode selector.
             ComboBox panelMode = new ComboBox();
             TextBlock favoritesLabel = Text(UiLanguage.T("Индикаторы (галочка — показывать):", "Indicators (checked — visible):"), 12, MutedBrush);
