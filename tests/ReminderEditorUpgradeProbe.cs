@@ -126,8 +126,8 @@ internal static class ReminderEditorUpgradeProbe
         try
         {
             string phase = args[0], folder = args[1], capture = args[2];
-            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2" || args[3] == "2.39.0" || args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2" || (args[3] == "2.42.0-beta.1" || args[3] == "2.42.0-beta.2" || args[3] == "2.42.0-beta.3" || args[3] == "2.42.0" || args[3] == "2.43.0-beta.2" || args[3] == "2.43.0-beta.3");
-            bool expectExtraSettings = args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2" || (args[3] == "2.42.0-beta.1" || args[3] == "2.42.0-beta.2" || args[3] == "2.42.0-beta.3" || args[3] == "2.42.0" || args[3] == "2.43.0-beta.2" || args[3] == "2.43.0-beta.3");
+            bool customShortcuts = args[3] == "2.38.0-beta.1" || args[3] == "2.38.0" || args[3] == "2.39.0-beta.1" || args[3] == "2.39.0-beta.2" || args[3] == "2.39.0" || args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2" || (args[3] == "2.42.0-beta.1" || args[3] == "2.42.0-beta.2" || args[3] == "2.42.0-beta.3" || args[3] == "2.42.0" || args[3] == "2.43.0-beta.2" || args[3] == "2.43.0-beta.3" || args[3] == "2.43.0");
+            bool expectExtraSettings = args[3] == "2.40.0-beta.1" || args[3] == "2.40.0" || args[3] == "2.40.1-beta.1" || args[3] == "2.41.0-beta.1" || args[3] == "2.41.0-beta.2" || (args[3] == "2.42.0-beta.1" || args[3] == "2.42.0-beta.2" || args[3] == "2.42.0-beta.3" || args[3] == "2.42.0" || args[3] == "2.43.0-beta.2" || args[3] == "2.43.0-beta.3" || args[3] == "2.43.0");
             Invoke(typeof(ConfigStore), null, "UseDataDirectory", folder);
             if (phase == "portable-export-v2")
             {
@@ -217,7 +217,7 @@ internal static class ReminderEditorUpgradeProbe
                 doc.Reminders.Add(new ReminderItem { Id = "completed", Title = "Completed occurrence",
                     DueLocal = "2035-04-03T10:00:00", Repeat = "once", Active = false,
                     OnceDeliveryConsumed = true, TaskCompleted = true });
-                if ((args[3] == "2.42.0-beta.1" || args[3] == "2.42.0-beta.2" || args[3] == "2.42.0-beta.3" || args[3] == "2.42.0" || args[3] == "2.43.0-beta.2" || args[3] == "2.43.0-beta.3"))
+                if ((args[3] == "2.42.0-beta.1" || args[3] == "2.42.0-beta.2" || args[3] == "2.42.0-beta.3" || args[3] == "2.42.0" || args[3] == "2.43.0-beta.2" || args[3] == "2.43.0-beta.3" || args[3] == "2.43.0"))
                 {
                     var inbox = new ReminderItem { Id="synthetic-upgrade-inbox",Title="Synthetic Inbox held during binding",
                         DueLocal=null,Repeat="once",Active=false,ExplicitlyActive=true,TaskCompleted=false };
