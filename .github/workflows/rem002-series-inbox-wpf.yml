@@ -23,6 +23,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           if((git rev-parse HEAD) -ne '4d83ed615c2965691f0ef7887c23885db241df28') { throw 'wrong exact source' }
+          New-Item -ItemType Directory -Force -Path $env:APPSHELF_WIDGET_CI_IMAGES,$env:APPSHELF_INBOX_CI_IMAGES | Out-Null
           & powershell.exe -NoProfile -STA -File tests/ReminderPanelAudit.Tests.ps1
           if($LASTEXITCODE -ne 0){throw 'native WPF regression failed'}
       - uses: actions/upload-artifact@v6
