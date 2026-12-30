@@ -1,0 +1,59 @@
+name: Verify published AppShelf relaunch beta.5 updater
+on:
+  push:
+    branches: [release/app-relaunch-beta5-feed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.event.head_commit.message == 'verify-published-beta: AppShelf 2.44.0-beta.5'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify exact green source, public release and channels
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '2.44.0-beta.5'
+          $sha = 'b95e77b9f08ef83cc2384b46aa9583d30a09a299'
+          $digest = 'sha256:e89f9c584801a76956f445502c25be76352783dc82634b0291a29bcb1c6e4b3f'
+          $r = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/52759780664" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $r.head_sha -ne $sha -or $r.status -ne 'completed' -or $r.conclusion -ne 'success') { throw 'Exact CI gate failed' }
+          $as = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $as.id -ne 503996039 -or $as.target_commitish -ne $sha -or $as.draft -or -not $as.prerelease) { throw 'Public release gate failed' }
+          $asset = @($as.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($asset.Count -ne 1 -or $asset[0].id -ne 971955160 -or $asset[0].digest -ne $digest -or $asset[0].size -ne 2807808 -or $asset[0].state -ne 'uploaded') { throw 'Public asset gate failed' }
+          $ref = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $ref -ne $sha) { throw 'Tag differs from exact green commit' }
+          $stable = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $stable -ne '2.43.0') { throw 'Stable changed' }
+          $raw = gh api "repos/$env:GITHUB_REPOSITORY/contents/releases.json?ref=update-feed" --jq .content
+          if ($LASTEXITCODE -ne 0) { throw 'Feed read failed' }
+          $feed = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($raw -join ''))) | ConvertFrom-Json
+          $stableRelease = @($feed.releases | Where-Object tag_name -eq '2.43.0')
+          $betaRelease = @($feed.releases | Where-Object tag_name -eq $tag)
+          if ($stableRelease.Count -ne 1 -or $stableRelease[0].draft -or $stableRelease[0].prerelease -or $stableRelease[0].assets[0].digest -ne 'sha256:8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -or $betaRelease.Count -ne 1 -or $betaRelease[0].draft -or -not $betaRelease[0].prerelease -or $betaRelease[0].assets[0].digest -ne $digest) { throw 'Feed channel mismatch' }
+          Write-Host 'PASS exact CI, release, tag, unchanged stable and beta feed identity'
+      - name: Verify actual stable opt-in and prior beta updater
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('relaunch-beta5-updater-' + [Guid]::NewGuid().ToString('N'))
+          [void][IO.Directory]::CreateDirectory($root)
+          $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          $probe = Join-Path $root 'PublishedRelaunchBeta5Updater.ps1'
+          $priorProbe = [IO.File]::ReadAllText((Join-Path $PWD 'tests/PublishedRem002SingleConfirmUpdater.ps1'))
+          if ([regex]::Matches($priorProbe, '2804224').Count -ne 1) { throw 'Expected exactly one prior binary size assertion.' }
+          [IO.File]::WriteAllText($probe, $priorProbe.Replace('2804224','2807808'), [Text.UTF8Encoding]::new($false))
+          foreach ($prior in @(
+            @{Version='2.43.0';Hash='8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075'},
+            @{Version='2.44.0-beta.4';Hash='118a5c9bd6cc51d5677043143f3e3877aaea14174a1cad24a1493d69da0b8463'})) {
+            $binary = Join-Path $root ($prior.Version + '.exe')
+            Invoke-WebRequest -Uri ('https://github.com/mishakov1c/app_shelf/releases/download/' + $prior.Version + '/AppShelf.exe') -TimeoutSec 60 -OutFile $binary
+            & $powershell -NoProfile -STA -File $probe -Binary $binary -ExpectedInstalled $prior.Version -ExpectedBinaryHash $prior.Hash -ExpectedStableHash '8ed331d6a09528add9c8e9f85cfe427f510c0f4e78cb3a4311ebbbb878348075' -ExpectedStableVersion '2.43.0' -ExpectedBetaHash 'e89f9c584801a76956f445502c25be76352783dc82634b0291a29bcb1c6e4b3f' -ExpectedBetaVersion '2.44.0-beta.5' -Profile (Join-Path $root ($prior.Version + '-profile'))
+            if ($LASTEXITCODE -ne 0) { throw "Actual $($prior.Version) updater verification failed." }
+          }
