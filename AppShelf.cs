@@ -14175,7 +14175,13 @@ namespace AppShelf
                         return IntPtr.Zero;
                     if (window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished)
                         return IntPtr.Zero;
-                    window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(window.ActivateExistingInstance));
+                    // A running window acknowledges only after activation.
+                    // A deferred request can otherwise reopen the window after
+                    // the user has already closed it back to the tray.
+                    if (window.IsLoaded)
+                        window.ActivateExistingInstance();
+                    else
+                        window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(window.ActivateExistingInstance));
                     handled = true;
                     return new IntPtr(1);
                 });
@@ -14210,7 +14216,7 @@ namespace AppShelf
                     AllowSetForegroundWindow(processId);
                     IntPtr result;
                     return SendMessageTimeout(target, ActivateMessage, IntPtr.Zero, IntPtr.Zero,
-                        0x0003, 1000, out result) != IntPtr.Zero && result == new IntPtr(1);
+                        0x0003, 3000, out result) != IntPtr.Zero && result == new IntPtr(1);
                 }
                 Thread.Sleep(100);
             } while (startupWait.ElapsedMilliseconds < 5000);
