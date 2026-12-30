@@ -1061,7 +1061,7 @@ public static class StartupSoundTests
             using (Process owner = Child(folder, "--tray", true)) try {
                 WaitStarted(owner, Path.Combine(folder, "started.txt")); Assert(File.ReadAllText(Path.Combine(folder, "started.txt")) == "True", "Tray argument not parsed");
                 using (Process second = Child(folder, "--tray", false)) { Assert(second.WaitForExit(5000) && !File.Exists(Path.Combine(folder, "notice.txt")), "Duplicate tray launch showed dialog/hung"); }
-                using (Process second = Child(folder, "", false)) { Assert(second.WaitForExit(5000) && File.Exists(Path.Combine(folder, "notice.txt")), "Duplicate normal launch was not reported"); }
+                using (Process second = Child(folder, "", false)) { Assert(second.WaitForExit(10000) && File.Exists(Path.Combine(folder, "notice.txt")), "Duplicate normal launch was not reported"); }
             } finally { using (EventWaitHandle stop = new EventWaitHandle(false, EventResetMode.ManualReset, "Local\\AppShelf.Package8." + new DirectoryInfo(folder).Name)) stop.Set(); Assert(owner.WaitForExit(5000), "Test owner did not exit"); }
             folder = Path.Combine(Environment.GetEnvironmentVariable("APPSHELF_TEST_DATA"), "Child-" + Guid.NewGuid().ToString("N")); using (Process normal = Child(folder, "", false)) { Assert(normal.WaitForExit(5000), "Normal child hung"); Assert(File.ReadAllText(Path.Combine(folder, "started.txt")) == "False", "Ordinary argument parsed as tray"); }
         });

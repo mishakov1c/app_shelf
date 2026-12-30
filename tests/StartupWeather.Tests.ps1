@@ -362,7 +362,7 @@ public static class Probe
         $snapshot = Data-Snapshot
         $secondId = $visibility + '2'
         $second = Start-Probe $secondId $visibility
-        $exited = $second.WaitForExit(2500)
+        $exited = $second.WaitForExit(10000)
         if (!$exited -or !(Test-Path (Join-Path $temp "$secondId.notice")) -or [IO.File]::ReadAllText($writes) -ne $before -or (Data-Snapshot) -ne $snapshot) {
             $failed++; Write-Output "FAIL second instance/${visibility}: not rejected or wrote data"
             if (!$second.HasExited) { $second.Kill(); $second.WaitForExit() }

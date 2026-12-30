@@ -3452,6 +3452,22 @@ namespace AppShelf
             RefreshViewCommands();
         }
 
+        internal void ActivateExistingInstance()
+        {
+            if (_displayClosing || _explicitExitRequested || _sessionEnding) return;
+            // Keep the existing modal dialog, if any, instead of switching views.
+            if (ComponentDispatcher.IsThreadModal)
+            {
+                foreach (Window current in Application.Current.Windows)
+                    if (current != this && current.IsVisible && current.IsActive)
+                    { current.Activate(); return; }
+                foreach (Window current in Application.Current.Windows)
+                    if (current != this && current.IsVisible && current.Owner == this)
+                    { current.Activate(); return; }
+            }
+            ShowSelectedDisplay();
+        }
+
         private void ShowSelectedDisplay()
         {
             if (!CanChangeDisplay) return;

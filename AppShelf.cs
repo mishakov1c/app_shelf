@@ -14135,6 +14135,89 @@ namespace AppShelf
         }
     }
 
+    // Window-scoped activation is deliberately independent of the Global
+    // profile mutex. EnumWindows only enumerates the current desktop/session,
+    // and the property includes the exact user/profile mutex identity.
+    // No command line, file path, or other data is accepted from another process.
+    internal static class ExistingInstanceActivation
+    {
+        private const string MessageName = "AppShelf.ActivateExistingWindow.v1";
+        private static readonly uint ActivateMessage = RegisterWindowMessage(MessageName);
+        private delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr parameter);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetProp(IntPtr hwnd, string name, IntPtr value);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd, string name);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr RemoveProp(IntPtr hwnd, string name);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint processId);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(
+            IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+
+        internal static string PropertyName(string sid)
+        {
+            return "AppShelf.Activation." + AppProfile.MutexName(sid);
+        }
+
+        internal static void Attach(MainWindow window, string sid)
+        {
+            if (ActivateMessage == 0) return;
+            string property = PropertyName(sid);
+            Action register = delegate
+            {
+                IntPtr handle = new WindowInteropHelper(window).Handle;
+                HwndSource source = HwndSource.FromHwnd(handle);
+                if (source == null) return;
+                source.AddHook(delegate(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+                {
+                    if ((uint)msg != ActivateMessage || wParam != IntPtr.Zero || lParam != IntPtr.Zero)
+                        return IntPtr.Zero;
+                    if (window.Dispatcher.HasShutdownStarted || window.Dispatcher.HasShutdownFinished)
+                        return IntPtr.Zero;
+                    window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(window.ActivateExistingInstance));
+                    handled = true;
+                    return new IntPtr(1);
+                });
+                if (SetProp(handle, property, new IntPtr(1)))
+                    window.Closed += delegate { RemoveProp(handle, property); };
+            };
+            if (new WindowInteropHelper(window).Handle != IntPtr.Zero) register();
+            else window.SourceInitialized += delegate { register(); };
+        }
+
+        internal static bool TryActivate(string sid)
+        {
+            if (ActivateMessage == 0) return false;
+            string property = PropertyName(sid);
+            Stopwatch startupWait = Stopwatch.StartNew();
+            do
+            {
+                IntPtr target = IntPtr.Zero;
+                EnumWindows(delegate(IntPtr hwnd, IntPtr parameter)
+                {
+                    if (GetProp(hwnd, property) == IntPtr.Zero) return true;
+                    target = hwnd;
+                    return false;
+                }, IntPtr.Zero);
+                if (target != IntPtr.Zero)
+                {
+                    uint processId;
+                    GetWindowThreadProcessId(target, out processId);
+                    if (processId == 0) return false;
+                    // A launch initiated by the foreground shell may transfer its
+                    // activation permission to this specific running process.
+                    AllowSetForegroundWindow(processId);
+                    IntPtr result;
+                    return SendMessageTimeout(target, ActivateMessage, IntPtr.Zero, IntPtr.Zero,
+                        0x0003, 1000, out result) != IntPtr.Zero && result == new IntPtr(1);
+                }
+                Thread.Sleep(100);
+            } while (startupWait.ElapsedMilliseconds < 5000);
+            return false;
+        }
+    }
+
     public static class Program
     {
         private static int _renderThreadFailureReported;
@@ -14192,6 +14275,7 @@ namespace AppShelf
                 {
                     // Windows logon must not show an unnecessary duplicate-instance dialog.
                     if (WindowsStartup.IsTrayLaunch()) return;
+                    if (ExistingInstanceActivation.TryActivate(sid)) return;
                     MessageBox.Show(UiLanguage.T("AppShelf уже запущен для этого пользователя. Откройте его через значок в трее ", "AppShelf is already running for this user. Open it from the tray icon ") +
                         UiLanguage.T("или проверьте другой сеанс Windows.", "or check another Windows session."), "AppShelf", MessageBoxButton.OK, MessageBoxImage.Information);
                     return;
@@ -14256,6 +14340,7 @@ namespace AppShelf
             try
             {
                 MainWindow window = new MainWindow(WindowsStartup.IsTrayLaunch(), true);
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) ExistingInstanceActivation.Attach(window, identity.User.Value);
                 if (!AppProfile.IsCustomDataDirectory &&
                     NativeToastTrialHost.UseNative(Environment.GetCommandLineArgs()))
                 {
