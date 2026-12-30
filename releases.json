@@ -3,6 +3,20 @@
   "repository": "mishakov1c/app_shelf",
   "releases": [
     {
+      "tag_name": "2.44.0-beta.5",
+      "body": "Повторный запуск AppShelf открывает уже работающее окно: восстановление из трея и свёрнутого состояния, активация открытого окна. Повторный тихий автозапуск Windows не поднимает окно. Защита одного экземпляра, раздельные профили и прежняя функциональность сохранены. CI: https://github.com/mishakov1c/app_shelf/actions/runs/52759780664",
+      "draft": false,
+      "prerelease": true,
+      "assets": [
+        {
+          "name": "AppShelf.exe",
+          "size": 2807808,
+          "digest": "sha256:e89f9c584801a76956f445502c25be76352783dc82634b0291a29bcb1c6e4b3f",
+          "browser_download_url": "https://github.com/mishakov1c/app_shelf/releases/download/2.44.0-beta.5/AppShelf.exe"
+        }
+      ]
+    },
+    {
       "tag_name": "2.44.0-beta.4",
       "body": "- REM-002: исправлена сверка закрытых старых срабатываний по будням, когда исходная дата расписания выпадает на выходной. Согласованное закрытое состояние больше не вызывает частичный обмен; текущее расписание не меняется.",
       "draft": false,
