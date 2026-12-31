@@ -5914,9 +5914,13 @@ namespace AppShelf
                     // Keep all potential conflicts on a present cloud slot for normal review.
                     new List<ReminderSyncEnvelope>(inventory.Values).Exists(e=>e.Collection==latest.Collection&&e.RecordId==id))
                     continue;
-                if(queued.Exists(entry=>!journal.AuthoredHere(entry)||InboxHeld(db,entry)||
-                    !ReminderSlotAction.Same(action,ReminderSlotAction.Decode(entry))||
-                    !views.DeletedTerminalProof(entry,deletion))) continue;
+                if(queued.Exists(entry=>{
+                    var candidate=ReminderSlotAction.Decode(entry);
+                    return !journal.AuthoredHere(entry)||InboxHeld(db,entry)||
+                        !ReminderSlotAction.Same(action,candidate)||
+                        candidate.BaseCounter!=action.BaseCounter||candidate.BaseDevice!=action.BaseDevice||
+                        !views.DeletedTerminalProof(entry,deletion);
+                })) continue;
                 foreach(var entry in queued)
                 {
                     if(!journal.RemoveExactPending(entry))

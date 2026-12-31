@@ -92,7 +92,9 @@ internal static class SnapshotProbe
         try
         {
             string mode=Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR_MODE");
-            if(mode=="export"||mode=="verify")
+            if(mode=="deleted-terminal-import")
+                DeletedTerminalNativeImport(Environment.GetEnvironmentVariable("DELETED_TERMINAL_PAIR_INPUT"));
+            else if(mode=="export"||mode=="verify")
                 HistoricalNativePair(mode,Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR"));
             else if(mode=="confirm-export"||mode=="confirm-verify"||mode=="confirm-local")
                 SingleHistoricalNativePair(mode,Environment.GetEnvironmentVariable("HISTORICAL_OCCURRENCE_PAIR"));
@@ -933,6 +935,80 @@ internal static class SnapshotProbe
     {
         return f.Db.ReadPendingChanges(Int32.MaxValue).Any(row=>row.SameEnvelope(envelope));
     }
+    // Native Android envelope bytes are decoded by the Windows wire reader.
+    // Recreate only the synthetic persisted pre-existing queue in a separate
+    // SQLite journal and pass a validated, exact inventory to the same
+    // transactional merge used by the normal client. Actual network entry
+    // point/restart is covered by DeletedTerminalQueueReconciliation below.
+    private static void DeletedTerminalNativeImport(string folder)
+    {
+        Check(!String.IsNullOrEmpty(folder)&&Directory.Exists(folder),"native deleted terminal input missing");
+        dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName());Directory.CreateDirectory(dir);
+        AppProfile.Configure(dir);ConfigStore.UseDataDirectory(dir);
+        string[] files=Directory.GetFiles(folder,"*.jsonl",SearchOption.AllDirectories);
+        Check(files.Length>0,"native fixture absent");
+        foreach(string file in files)
+        {
+            var records=new List<ReminderSyncEnvelope>();
+            foreach(string line in File.ReadAllLines(file,new System.Text.UTF8Encoding(false,true)))
+            {
+                if(String.IsNullOrWhiteSpace(line)) continue;
+                ReminderSyncEnvelope preliminary;
+                using(var stream=new MemoryStream(System.Text.Encoding.UTF8.GetBytes(line)))
+                    preliminary=(ReminderSyncEnvelope)new System.Runtime.Serialization.Json.DataContractJsonSerializer(
+                        typeof(ReminderSyncEnvelope)).ReadObject(stream);
+                records.Add(ReminderSyncEnvelope.Decode(preliminary.ObjectName(),line));
+            }
+            var deletion=records.Single(e=>e.Collection=="reminders"&&e.Payload==null);
+            var pending=records.Where(e=>e.Collection=="reminder_occurrences").ToList();
+            var obsolete=pending.Where(e=>ReminderSlotAction.Decode(e).Series==deletion.RecordId).ToList();
+            var unrelated=pending.Where(e=>ReminderSlotAction.Decode(e).Series!=deletion.RecordId).ToList();
+            Check(obsolete.Count==2&&obsolete.All(e=>e.DeviceId==deletion.DeviceId&&e.Counter<deletion.Counter),
+                "native fixture identity/order differs");
+            bool active=obsolete.Any(e=>e.SchemaVersion==2);
+            foreach(bool crossAuthor in new[]{false,true})
+            {
+                string label=Path.GetFileNameWithoutExtension(file)+(crossAuthor?"-other":"-same");
+                root=new Cloud{Child=new Cloud()};
+                var db=Join("native-deleted-"+label,false);
+                var peer=Join("native-deleted-peer-"+label,false);
+                var client=new ReminderSyncClient(db,root);var other=new ReminderSyncClient(peer,root);
+                ActivateChoicePair(client,other,db,peer,active);
+                string path=Path.Combine(dir,"native-deleted-"+label+".sqlite"),space=db.ReadSyncBinding();
+                var accepted=crossAuthor?new ReminderSyncEnvelope{ Collection=deletion.Collection,RecordId=deletion.RecordId,
+                    DeviceId="synthetic-independent-deleting-writer",Counter=deletion.Counter+100,SchemaVersion=1,Payload=null }:deletion;
+                using(var sql=new ReminderSqlConnection(path,2))
+                {
+                    sql.Exec("BEGIN IMMEDIATE;");var journal=new ReminderSqlSyncJournal(sql);
+                    using(var q=sql.Prepare("INSERT OR REPLACE INTO sync_clock(id,device_id,counter) VALUES(1,?1,?2)"))
+                    {q.Bind(1,deletion.DeviceId);q.Bind(2,records.Max(e=>e.Counter)+100);q.Run();}
+                    journal.ApplyRemote(accepted,delegate {});
+                    foreach(var row in pending)
+                    {
+                        journal.ApplyRemote(row,delegate {});
+                        using(var q=sql.Prepare("INSERT INTO sync_outbox(device_id,counter,collection,record_id,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6)"))
+                        {q.Bind(1,row.DeviceId);q.Bind(2,row.Counter);q.Bind(3,row.Collection);q.Bind(4,row.RecordId);q.Bind(5,row.SchemaVersion);q.Bind(6,row.Payload);q.Run();}
+                    }
+                    sql.Exec("COMMIT;");
+                }
+                var proof=new ReminderFieldMerge.Views();proof.PrepareDeletedTerminalQueue(db.ReadSnapshotPendingChanges());
+                var head=root.Child.Files.Select(p=>ReminderSnapshotV2.Decode(space,p.Key,p.Value)).First(h=>!h.Control);
+                var snap=ReminderSnapshotV2.Create(space,head.Writer,head.Sequence+1,new List<ReminderSyncEnvelope>{accepted});
+                snap.Version=head.Version;snap.Gate=head.Gate;
+                string raw=snap.Encode();proof.ObserveTerminalHead(ReminderSnapshotV2.Decode(space,snap.Name(raw),raw));
+                proof.VerifiedChoiceInventory=true;proof.VerifiedActiveInboxInventory=active;
+                var result=db.ApplyRemoteSeries(new[]{accepted},space,proof);
+                var remain=db.ReadPendingChanges(Int32.MaxValue);
+                Check(result.Conflicts.Count==0&&result.SkippedOccurrences==(crossAuthor?pending.Count:unrelated.Count)&&
+                    remain.Count==(crossAuthor?pending.Count:unrelated.Count)&&
+                    (crossAuthor?pending:unrelated).All(e=>remain.Any(r=>r.SameEnvelope(e)))&&
+                    Read(db).Reminders.Count==0,"native Android terminal queue reconciliation was not exact");
+                Console.WriteLine("PASS native Android deleted-series wire {0} {1}: exact pending count {2}, no resurrection",
+                    Path.GetFileName(file),crossAuthor?"other-author retained":"same-author settled",remain.Count);
+            }
+        }
+    }
+
     // Exercise the old persisted partial exchange: terminal actions were
     // recorded before deleting the same immutable series while offline.
     // The normal publication pass deliberately did not upload these slots.
