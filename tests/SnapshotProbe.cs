@@ -933,6 +933,141 @@ internal static class SnapshotProbe
     {
         return f.Db.ReadPendingChanges(Int32.MaxValue).Any(row=>row.SameEnvelope(envelope));
     }
+    // Exercise the old persisted partial exchange: terminal actions were
+    // recorded before deleting the same immutable series while offline.
+    // The normal publication pass deliberately did not upload these slots.
+    // Once deletion is accepted, the next verified pass settles exactly them.
+    private static void DeletedTerminalQueueReconciliation()
+    {
+        foreach(bool active in new[]{false,true})
+        {
+            string label=active?"active-v3":"legacy-v2";
+            root=new Cloud{Child=new Cloud()};
+            DateTime first=new DateTime(2035,2,8,10,0,0);
+            var a=Join("deleted-terminal-a-"+label,true,first);
+            var b=Join("deleted-terminal-b-"+label,false);
+            var ca=new ReminderSyncClient(a,root);var cb=new ReminderSyncClient(b,root);
+            ActivateChoicePair(ca,cb,a,b,active);
+            string id="item-0";
+            var doc=Read(a);
+            if(active)
+            {
+                doc.Reminders.Single(r=>r.Id==id).ScheduleEpoch=Guid.NewGuid().ToString("D");
+                a.Save(doc);SettleChoicePair(ca,cb);
+                doc=Read(a);
+            }
+            var skipped=DetachChoice(doc,id,first,first.AddMinutes(30));
+            skipped.Active=false;skipped.PendingAlert=false;skipped.TaskSkipped=true;skipped.TaskCompleted=false;
+            skipped.SkipReason="manual";skipped.Snoozed=false;skipped.MovedByUser=false;skipped.DueLocal=skipped.OriginalDueLocal;
+            var completed=DetachChoice(doc,id,first.AddDays(1),first.AddDays(1).AddMinutes(20));
+            completed.Active=false;completed.PendingAlert=false;completed.TaskSkipped=false;completed.TaskCompleted=true;
+            completed.CompletedLocal=ReminderStore.ToValue(first.AddDays(1).AddMinutes(20));
+            a.Save(doc);
+            var old=a.ReadPendingChanges(Int32.MaxValue).Where(e=>e.Collection=="reminder_occurrences").ToList();
+            Check(old.Count==2&&old.Any(e=>ReminderSlotAction.Decode(e).State=="skipped")&&
+                old.Any(e=>ReminderSlotAction.Decode(e).State=="completed")&&
+                old.All(e=>e.SchemaVersion==(active?2:1)),"actual terminal fixture missing");
+            doc=Read(a);doc.Reminders.RemoveAll(r=>r.Id==id||r.ParentId==id);
+            doc.Reminders.Single(r=>r.Id=="item-1").Title="Independent queued title";
+            a.Save(doc);
+            var deletion=a.ReadPendingChanges(Int32.MaxValue).Single(e=>e.Collection=="reminders"&&e.RecordId==id&&e.Payload==null);
+            Check(old.All(e=>e.DeviceId==deletion.DeviceId&&e.Counter<deletion.Counter),"deletion does not causally supersede fixture");
+            var firstPass=ca.Synchronize();
+            Check(firstPass.Uploaded>0&&a.ReadPendingChanges(Int32.MaxValue).Count==2&&
+                old.All(e=>a.ReadPendingChanges(Int32.MaxValue).Any(r=>r.SameEnvelope(e))),
+                "new tombstone must first receive verified publication before old terminals settle");
+            Check(deletion.SameEnvelope(ChoiceCloudLatest(a.ReadSyncBinding(),"reminders",id)),"exact tombstone absent from cloud");
+            cb.Synchronize();
+            var before=Read(a);
+            // Add independent unknown slot only in the legacy run. Neither a
+            // missing root nor an unrelated deletion may acknowledge this row.
+            ReminderSyncEnvelope unknown=null;
+            if(!active)
+            {
+                string path=Path.Combine(dir,"deleted-terminal-a-"+label+".sqlite");
+                using(var sql=new ReminderSqlConnection(path,2))
+                {
+                    sql.Exec("BEGIN IMMEDIATE;");
+                    var journal=new ReminderSqlSyncJournal(sql);
+                    var orphan=TerminalAction("unknown-series",first,"skipped");
+                    unknown=journal.RecordLocal("reminder_occurrences",orphan.Id,orphan.Encode());
+                    sql.Exec("COMMIT;");
+                }
+            }
+            string pairOutput=Environment.GetEnvironmentVariable("DELETED_TERMINAL_PAIR_OUTPUT");
+            if(!String.IsNullOrEmpty(pairOutput))
+            {
+                Directory.CreateDirectory(pairOutput);
+                var fixture=new List<ReminderSyncEnvelope>(old);fixture.Add(deletion);
+                if(unknown!=null) fixture.Add(unknown);
+                File.WriteAllLines(Path.Combine(pairOutput,"windows-deleted-terminal-"+label+".jsonl"),
+                    fixture.Select(e=>e.Encode()),new System.Text.UTF8Encoding(false));
+            }
+            var result=ca.Synchronize();
+            Check(result.PendingCount==(active?0:1)&&result.SkippedOccurrences==(active?0:1)&&result.ConflictCount==0&&
+                result.Uploaded==0&&result.Applied==0,"deleted terminal retirement did not settle exactly");
+            if(unknown!=null) Check(a.ReadPendingChanges(Int32.MaxValue).Single().SameEnvelope(unknown),
+                "unrelated unproved pending action changed");
+            Check(ReminderInitialSeriesSync.SameDocument(before,Read(a)),"retirement modified domain");
+            foreach(var database in new[]{a,b})
+                Check(!Read(database).Reminders.Any(r=>r.Id==id||r.ParentId==id)&&
+                    Read(database).Reminders.Single(r=>r.Id=="item-1").Title=="Independent queued title",
+                    "deleted reminder resurrected or unrelated title lost");
+            string localPath=Path.Combine(dir,"deleted-terminal-a-"+label+".sqlite");
+            using(var sql=new ReminderSqlConnection(localPath,2))
+            {
+                sql.Exec("BEGIN IMMEDIATE;");var journal=new ReminderSqlSyncJournal(sql);
+                Check(deletion.SameEnvelope(journal.Current("reminders",id))&&
+                    old.All(e=>journal.Current(e.Collection,e.RecordId)==null),"settled exact baseline or root tombstone wrong");
+                sql.Exec("COMMIT;");
+            }
+            Check(old.All(e=>ChoiceCloudLatest(a.ReadSyncBinding(),e.Collection,e.RecordId)==null),
+                "obsolete terminal actions were re-exported");
+            var restarted=new SqliteReminderStore(localPath);
+            var retry=new ReminderSyncClient(restarted,root).Synchronize();
+            Check(retry.PendingCount==(active?0:1)&&retry.SkippedOccurrences==(active?0:1)&&
+                retry.ConflictCount==0&&ReminderInitialSeriesSync.SameDocument(before,Read(restarted)),
+                "deleted terminal retirement not idempotent after restart");
+            Console.WriteLine("PASS deleted-series terminal queue {0}: skip and completion, exact verified tombstone, two SQLite peers, unrelated edit/unknown queue preserved, no resurrection or re-export",label);
+        }
+        // Narrow causal proof: even a much greater counter by another writer
+        // is not the same author's later deletion. No missing/changed
+        // inventory, inconsistent generation, or competing slot can qualify.
+        var slot=TerminalAction("synthetic-deletion-proof",DateTime.Today.AddHours(8),"skipped");
+        var pending=RemoteTerminal(slot,20);
+        var tombstone=new ReminderSyncEnvelope{Collection="reminders",RecordId=slot.Series,
+            DeviceId=pending.DeviceId,Counter=21,SchemaVersion=1,Payload=null};
+        Func<ReminderSyncEnvelope[],bool,bool> check=(rows,verified)=>{
+            var proof=new ReminderFieldMerge.Views();proof.PrepareDeletedTerminalQueue(new[]{pending});
+            var snap=ReminderSnapshotV2.Create(Guid.NewGuid().ToString("D"),"proof-writer",1,rows.ToList());
+            proof.ObserveTerminalHead(snap);proof.VerifiedChoiceInventory=verified;
+            return proof.DeletedTerminalProof(pending,tombstone);
+        };
+        Check(check(new[]{tombstone},true),"exact proof did not pass");
+        Check(!check(new[]{tombstone},false)&&!check(new ReminderSyncEnvelope[0],true),"unverified or missing deletion accepted");
+        Check(!check(new[]{tombstone,pending},true),"visible occurrence accepted");
+        var mismatchedRule=new ReminderItem{Id=slot.Series,Title="Other generation",Repeat="daily",
+            Active=true,ExplicitlyActive=true,DueLocal=slot.Original,ScheduleEpoch=Guid.NewGuid().ToString("D")};
+        var mismatchedRoot=new ReminderSyncEnvelope{Collection="reminders",RecordId=slot.Series,DeviceId="other-root-author",
+            Counter=10,SchemaVersion=2,Payload=ReminderSyncSeries.Project(mismatchedRule).Encode()};
+        Check(!check(new[]{tombstone,mismatchedRoot},true),"different generation accepted");
+        var wrongAuthor=new ReminderSyncEnvelope{Collection="reminders",RecordId=slot.Series,DeviceId="other-writer",
+            Counter=999,SchemaVersion=1,Payload=null};
+        Check(!check(new[]{wrongAuthor},true),"other-author counter accepted");
+        var proofWrongCounter=new ReminderFieldMerge.Views();proofWrongCounter.PrepareDeletedTerminalQueue(new[]{pending});
+        proofWrongCounter.ObserveTerminalHead(ReminderSnapshotV2.Create(Guid.NewGuid().ToString("D"),"proof-writer",1,new List<ReminderSyncEnvelope>{wrongAuthor}));
+        proofWrongCounter.VerifiedChoiceInventory=true;
+        Check(!proofWrongCounter.DeletedTerminalProof(pending,wrongAuthor),"other author deletion causally inferred");
+        var different=ReminderSyncEnvelope.Decode(pending.ObjectName(),pending.Encode());
+        var changed=ReminderSlotAction.Decode(different);changed.ChangedLocal=ReminderStore.ToValue(DateTime.Today.AddHours(9));
+        different.Payload=changed.Encode();
+        var exact=new ReminderFieldMerge.Views();exact.PrepareDeletedTerminalQueue(new[]{pending});
+        exact.ObserveTerminalHead(ReminderSnapshotV2.Create(Guid.NewGuid().ToString("D"),"proof-writer",1,new List<ReminderSyncEnvelope>{tombstone}));
+        exact.VerifiedChoiceInventory=true;
+        Check(!exact.DeletedTerminalProof(different,tombstone),"changed exact pending bytes accepted");
+        Console.WriteLine("PASS deleted-series retirement negatives: missing/unverified tombstone, other author, visible occurrence and changed exact pending bytes retained");
+    }
+
     private static void HistoricalQueueReconciliation()
     {
         foreach(bool active in new[]{false,true})
@@ -2226,6 +2361,7 @@ internal static class SnapshotProbe
         Migration();
         HistoricalLocalWarning();
         HistoricalQueueReconciliation();
+        DeletedTerminalQueueReconciliation();
         TerminalHistoryProof();
         TerminalCompactionCoverage();
         TerminalHistorySynchronization();

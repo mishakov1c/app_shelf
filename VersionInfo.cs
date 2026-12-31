@@ -2,9 +2,9 @@
 using System.Reflection;
 [assembly: AssemblyVersion("2.45.0.0")]
 [assembly: AssemblyFileVersion("2.45.0.0")]
-[assembly: AssemblyInformationalVersion("2.45.0-beta.1")]
-[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.45.0-beta.1")]
+[assembly: AssemblyInformationalVersion("2.45.0-beta.2")]
+[assembly: AssemblyMetadata("AppShelf.ReleaseNotesVersion", "2.45.0-beta.2")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotes",
-    "Во всплывающих напоминаниях показаны фактическое время и исходный срок переноса или отсрочки. В меню «Ещё» доступны переход к конкретному срабатыванию и перенос. После переименования обновляются название и подсказки без повторного сигнала.")]
+    "Исправлена повторяющаяся частичная синхронизация: после подтверждённого удаления серии устаревшие завершённые или пропущенные срабатывания этой серии безопасно исключаются из очереди, если их точные версии предшествуют проверенному удалению. Неопределённые и конфликтующие изменения сохраняются.")]
 [assembly: AssemblyMetadata("AppShelf.ReleaseNotesEn",
-    "Reminder popups show the effective time and the original deadline of moved or snoozed occurrences. The More menu opens the exact occurrence or reschedules it. Renaming updates titles and tooltips without a second notification.")]
+    "Fixed repeated partial synchronization: obsolete completed or skipped actions are safely retired from the queue only after verified deletion of the same series demonstrably supersedes their exact revisions. Uncertain and conflicting changes are preserved.")]

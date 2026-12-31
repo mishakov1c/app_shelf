@@ -611,6 +611,10 @@ namespace AppShelf
             // the separate verified head evidence, never infer from the union.
             private readonly Dictionary<string,ReminderSyncEnvelope> terminalPending=
                 new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
+            // Separate exact evidence for terminal actions orphaned by an accepted
+            // immutable root deletion. It is not the legacy historical proof.
+            private readonly Dictionary<string,ReminderSyncEnvelope> deletedTerminalPending=
+                new Dictionary<string,ReminderSyncEnvelope>(StringComparer.Ordinal);
             private readonly HashSet<string> terminalKeys=new HashSet<string>(StringComparer.Ordinal);
             private readonly List<TerminalHead> terminalHeads=new List<TerminalHead>();
             private bool historicalCloud;
@@ -655,16 +659,63 @@ namespace AppShelf
                     terminalKeys.Add("reminders\n"+action.Series);
                 }
             }
+            internal void PrepareDeletedTerminalQueue(IList<ReminderSyncEnvelope> pending)
+            {
+                foreach(var row in pending)
+                {
+                    if(row.Collection!="reminder_occurrences") continue;
+                    var action=ReminderSlotAction.Decode(row);
+                    if(action==null||(action.State!="skipped"&&action.State!="completed")) continue;
+                    string name=row.ObjectName();
+                    deletedTerminalPending.Add(name,ReminderSyncEnvelope.Decode(name,row.Encode()));
+                    terminalKeys.Add(row.Collection+"\n"+row.RecordId);
+                    terminalKeys.Add("reminders\n"+action.Series);
+                }
+            }
+            internal bool InspectingDeletedTerminalQueue { get { return deletedTerminalPending.Count!=0; } }
             internal bool InspectingTerminalQueue { get { return terminalPending.Count!=0; } }
             internal void ObserveTerminalHead(ReminderSnapshotV2 snapshot)
             {
-                if(!InspectingTerminalQueue&&!historicalCloud) return;
+                if(!InspectingTerminalQueue&&!InspectingDeletedTerminalQueue&&!historicalCloud) return;
                 if(snapshot.Version==3&&snapshot.Gate.Phase!="active")
                 {
-                    terminalPending.Clear(); terminalHeads.Clear(); historicalCloud=false;
+                    terminalPending.Clear(); deletedTerminalPending.Clear(); terminalHeads.Clear(); historicalCloud=false;
                     return;
                 }
                 terminalHeads.Add(new TerminalHead(snapshot,terminalKeys,historicalCloud));
+            }
+            // A series ID is immutable and may never be reused. A later same-writer
+            // deletion is causal across the root and its exact occurrence; a
+            // larger cross-writer Lamport value is NOT proof. The null-payload
+            // root tombstone covers all generations of this identity, but
+            // any visible inconsistent generation or competing slot blocks
+            // this narrow automatic settlement.
+            internal bool DeletedTerminalProof(ReminderSyncEnvelope pending,ReminderSyncEnvelope deletion)
+            {
+                ReminderSyncEnvelope captured;
+                if(!VerifiedChoiceInventory||terminalHeads.Count==0||deletion==null||
+                    deletion.Collection!="reminders"||deletion.Payload!=null||
+                    !deletedTerminalPending.TryGetValue(pending.ObjectName(),out captured)||
+                    !captured.SameEnvelope(pending)||pending.DeviceId!=deletion.DeviceId||
+                    pending.Counter>=deletion.Counter) return false;
+                var action=ReminderSlotAction.Decode(pending);
+                if(action==null||(action.State!="skipped"&&action.State!="completed")||
+                    action.Series!=deletion.RecordId) return false;
+                bool exact=false;
+                foreach(var head in terminalHeads)
+                {
+                    List<ReminderSyncEnvelope> roots,slots;
+                    if(head.Records.TryGetValue(pending.Collection+"\n"+pending.RecordId,out slots)&&slots.Count!=0)
+                        return false;
+                    if(!head.Records.TryGetValue("reminders\n"+action.Series,out roots)) continue;
+                    foreach(var root in roots)
+                    {
+                        if(root.SameEnvelope(deletion)) { exact=true; continue; }
+                        if(root.Payload==null||root.Counter>=deletion.Counter||
+                            ReminderSyncPayload.DecodeSeries(root).ScheduleEpoch!=action.ScheduleEpoch) return false;
+                    }
+                }
+                return exact;
             }
             // No-origin old closure is accepted only when every verified current
             // regular head which retains the slot agrees, and the exact
@@ -3679,6 +3730,7 @@ namespace AppShelf
                     data["inbox.activeVerified"]=="true")))
             {
                 views.PrepareTerminalQueue(pending);
+                views.PrepareDeletedTerminalQueue(pending);
                 views.PrepareHistoricalCloud();
             }
             bool refreshed=false;
@@ -3735,7 +3787,7 @@ namespace AppShelf
                          rule.RepeatDay!=rules[0].RepeatDay||rule.RepeatMonth!=rules[0].RepeatMonth||rule.ScheduleEpoch!=rules[0].ScheduleEpoch||
                          rule.HourInterval!=rules[0].HourInterval||rule.QuietStartHour!=rules[0].QuietStartHour||rule.QuietEndHour!=rules[0].QuietEndHour)))
                     { choiceEvidence=true; break; }
-            if(inboxMarker!=null||views.InspectingTerminalQueue||hasHistoricalCloud||views.InspectingHistoricalCloud||choiceEvidence)
+            if(inboxMarker!=null||views.InspectingTerminalQueue||views.InspectingDeletedTerminalQueue||hasHistoricalCloud||views.InspectingHistoricalCloud||choiceEvidence)
             {
                 Dictionary<string,string> checkedHeads;
                 var check=CheckInboxGate(folder,data,out checkedHeads,true);
@@ -5820,6 +5872,65 @@ namespace AppShelf
             return new List<ReminderSyncEnvelope>(pending).FindAll(entry=>!retired.Contains(entry.ObjectName()));
         }
 
+        // This is not an upload receipt or permission to delete a reminder.
+        // A root has already been deleted and the exact immutable tombstone
+        // has been accepted. Clear only its proven obsolete terminal actions
+        // and their own absent journal baseline in this same transaction.
+        private static IList<ReminderSyncEnvelope> ReconcileDeletedTerminalQueue(ReminderSqlConnection db,
+            ReminderDocument doc,ReminderSqlSyncJournal journal,ReminderSyncApplyResult result,
+            IList<ReminderSyncEnvelope> pending,ReminderFieldMerge.Views views,
+            Dictionary<string,ReminderSyncEnvelope> inventory)
+        {
+            if(views==null||!views.VerifiedChoiceInventory||!views.InspectingDeletedTerminalQueue||
+                !journal.UsesSnapshots()) return pending;
+            var all=new List<ReminderSyncEnvelope>(journal.Pending(Int32.MaxValue));
+            var byId=new Dictionary<string,List<ReminderSyncEnvelope>>(StringComparer.Ordinal);
+            foreach(var entry in all)
+            {
+                if(entry.Collection!="reminder_occurrences") continue;
+                List<ReminderSyncEnvelope> rows;
+                if(!byId.TryGetValue(entry.RecordId,out rows))
+                    byId.Add(entry.RecordId,rows=new List<ReminderSyncEnvelope>());
+                rows.Add(entry);
+            }
+            var retired=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var pair in byId)
+            {
+                string id=pair.Key;
+                var queued=pair.Value;
+                var latest=ReminderFieldMerge.Latest(queued);
+                var action=ReminderSlotAction.Decode(latest);
+                if(!TerminalAction(action)||!latest.SameEnvelope(journal.Current(latest.Collection,id))||
+                    journal.SlotBase(id)!=null||journal.FindConflict(id)!=null||
+                    journal.FindSeriesConflict(id)!=null||journal.FindConflict(action.Series)!=null||
+                    journal.FindSeriesConflict(action.Series)!=null||InboxHeld(db,action.Series)||InboxHeld(db,id)||
+                    result.Conflicts.Exists(c=>c.RecordId==id||c.RecordId==action.Series)||
+                    doc.Reminders.Exists(row=>row.Id==id||row.Id==action.Series||row.ParentId==action.Series)||
+                    all.Exists(row=>row.RecordId==action.Series)) continue;
+                var deletion=journal.Current("reminders",action.Series);
+                ReminderSyncEnvelope observed;
+                if(deletion==null||deletion.Payload!=null||!journal.AuthoredHere(deletion)||
+                    !inventory.TryGetValue(deletion.ObjectName(),out observed)||!deletion.SameEnvelope(observed)||
+                    // Keep all potential conflicts on a present cloud slot for normal review.
+                    new List<ReminderSyncEnvelope>(inventory.Values).Exists(e=>e.Collection==latest.Collection&&e.RecordId==id))
+                    continue;
+                if(queued.Exists(entry=>!journal.AuthoredHere(entry)||InboxHeld(db,entry)||
+                    !ReminderSlotAction.Same(action,ReminderSlotAction.Decode(entry))||
+                    !views.DeletedTerminalProof(entry,deletion))) continue;
+                foreach(var entry in queued)
+                {
+                    if(!journal.RemoveExactPending(entry))
+                        throw new InvalidDataException("Deleted-series terminal retirement was not exact.");
+                    retired.Add(entry.ObjectName());
+                }
+                journal.ForgetCoveredSlot(id);
+                if(journal.Current(latest.Collection,id)!=null)
+                    throw new InvalidDataException("Deleted-series terminal baseline was not retired.");
+            }
+            if(retired.Count==0) return pending;
+            return new List<ReminderSyncEnvelope>(pending).FindAll(entry=>!retired.Contains(entry.ObjectName()));
+        }
+
         // A freshly joined peer may see the compacted terminal reply and
         // the deterministic separate reminder without the old open base.
         // The successor identity plus the ordered author-written root/action
@@ -6730,7 +6841,8 @@ namespace AppShelf
                         AddSeriesConflict(journal,current,entry,remote,conflict.Code);
                     }
                 }
-                var checkedPending=ReconcileHistoricalQueue(db,current,journal,result,pending,views);
+                var checkedPending=ReconcileDeletedTerminalQueue(db,current,journal,result,pending,views,all);
+                checkedPending=ReconcileHistoricalQueue(db,current,journal,result,checkedPending,views);
                 MergeSlots(db,current,journal,groups,result,checkedPending,views,rescheduled);
                 journal.StoreUnmatched(result.Unmatched);
                 // First-sync confirmation imports schedules before occurrences.
