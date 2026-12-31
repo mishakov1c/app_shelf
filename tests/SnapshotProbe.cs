@@ -1126,6 +1126,7 @@ internal static class SnapshotProbe
             Active=true,ExplicitlyActive=true,DueLocal=slot.Original,ScheduleEpoch=Guid.NewGuid().ToString("D")};
         var mismatchedRoot=new ReminderSyncEnvelope{Collection="reminders",RecordId=slot.Series,DeviceId="other-root-author",
             Counter=10,SchemaVersion=2,Payload=ReminderSyncSeries.Project(mismatchedRule).Encode()};
+        mismatchedRoot.Payload=ReminderFieldMerge.Stamp(mismatchedRoot,null);
         Check(!check(new[]{tombstone,mismatchedRoot},true),"different generation accepted");
         var wrongAuthor=new ReminderSyncEnvelope{Collection="reminders",RecordId=slot.Series,DeviceId="other-writer",
             Counter=999,SchemaVersion=1,Payload=null};
