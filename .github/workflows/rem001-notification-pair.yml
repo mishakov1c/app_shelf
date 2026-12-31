@@ -1,0 +1,55 @@
+name: REM-001 notification exact candidate reverse exchange
+on:
+  push:
+    branches: [verify/rem001-notification-pair-win]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows-import:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 6239a27d7362260364eb8b0ed11a8702a720431e
+          persist-credentials: false
+      - name: Verify counterpart artifact and import actual Android return bytes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '6239a27d7362260364eb8b0ed11a8702a720431e') { throw 'Wrong AppShelf candidate' }
+          $run = gh api "repos/mishakov1c/PocketHub/actions/runs/52974715328" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne '5340f379444375fbb8381e3ea931a1863e572f31' -or ($run.status -eq 'completed' -and $run.conclusion -ne 'success')) { throw 'Wrong or incomplete exact Android CI' }
+          # The Android device suite may remain underway; require the exact
+          # producing job's successful paired validation and upload steps now.
+          # Full green Android CI remains a separate release gate.
+          $pairJob = gh api "repos/mishakov1c/PocketHub/actions/jobs/164019015174" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pairJob.run_id -ne 52974715328 -or $pairJob.head_sha -ne '5340f379444375fbb8381e3ea931a1863e572f31') { throw 'Wrong exact Android interop job' }
+          foreach ($step in @('Verify exact AppShelf candidate wire and Android response','Upload synthetic AS-048 reminder response')) {
+            $matched = @($pairJob.steps | Where-Object { $_.name -eq $step -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' })
+            if ($matched.Count -ne 1) { throw "Android interop step did not pass: $step" }
+          }
+          $artifact = gh api "repos/mishakov1c/PocketHub/actions/artifacts/18334890461" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $artifact.id -ne 18334890461 -or $artifact.workflow_run.id -ne 52974715328 -or $artifact.workflow_run.head_sha -ne '5340f379444375fbb8381e3ea931a1863e572f31' -or $artifact.name -ne 'PocketHub-AS048-interop' -or $artifact.digest -ne 'sha256:ce1a297b47f1b924fa399767690815e8889cbbb888647c7632e9a4bec4de910e' -or $artifact.expired) {
+            throw 'Android artifact identity mismatch'
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'rem001-android-return.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'rem001-android-return'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/actions/artifacts/18334890461/zip' -Headers $headers -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine 'ce1a297b47f1b924fa399767690815e8889cbbb888647c7632e9a4bec4de910e' -or (Get-Item -LiteralPath $zip).Length -ne 598) { throw 'Android artifact ZIP digest or size mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract
+          $returns = @(Get-ChildItem -LiteralPath $extract -Recurse -File)
+          if ($returns.Count -ne 1 -or $returns[0].Name -ne 'android-return.jsonl' -or $returns[0].Length -ne 1542 -or (Get-FileHash -LiteralPath $returns[0].FullName -Algorithm SHA256).Hash -ine 'F7542FD90C3FF49BBA0A7BA9068CD11A09EBEFBF3E9E59E52D43FB77C613BF8F') { throw 'Actual Android return bytes differ from the shared fixture' }
+          Copy-Item -LiteralPath $returns[0].FullName -Destination 'tests/fixtures/as048-android-return.jsonl' -Force
+          git diff --exit-code -- tests/fixtures/as048-android-return.jsonl
+          if ($LASTEXITCODE -ne 0) { throw 'Returned Android bytes changed checked-in wire fixture' }
+          Write-Host "Verified exact Android run 52974715328, commit 5340f379444375fbb8381e3ea931a1863e572f31, artifact 18334890461 and actual JSONL. Running exact candidate Windows reverse proof."
+          & powershell.exe -NoProfile -STA -File tests\ReminderPanelAudit.Tests.ps1 -OccurrencePair
+          if ($LASTEXITCODE -ne 0) { throw 'AppShelf reverse exchange failed' }
+          $export = Join-Path $env:RUNNER_TEMP 'windows-occurrences.jsonl'
+          if ((Get-FileHash -LiteralPath $export -Algorithm SHA256).Hash -ine '545E9BCE754BADC8E858BE7E660280601A4B3EDCA88CF8696EE9277D251B51E2') { throw 'Exact Windows wire export drifted' }
+          Write-Host 'PASS exact Windows -> Android -> Windows artifact exchange, replay, conflict, independent occurrence identity'
