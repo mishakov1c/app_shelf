@@ -1,0 +1,39 @@
+name: Exact AppShelf deleted-series queue native wire fixture
+on:
+  push:
+    branches: [verify/rem002-deleted-terminal-pair-win]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 91280d4732b8b8d3c74308fbaf6cef1b7582b57d
+          persist-credentials: false
+      - name: Run exact product native deleted-series two-peer tests and export wire
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '91280d4732b8b8d3c74308fbaf6cef1b7582b57d') { throw 'Wrong candidate' }
+          $probe = 'tests/SnapshotProbe.cs'
+          $body = [IO.File]::ReadAllText($probe)
+          $find = 'else Run();'
+          $replacement = 'else { dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()); Directory.CreateDirectory(dir); AppProfile.Configure(dir); ConfigStore.UseDataDirectory(dir); DeletedTerminalQueueReconciliation(); }'
+          if (!$body.Contains($find)) { throw 'Expected isolated test entrypoint not found.' }
+          [IO.File]::WriteAllText($probe,$body.Replace($find,$replacement),[Text.UTF8Encoding]::new($false))
+          $env:DELETED_TERMINAL_PAIR_OUTPUT = Join-Path $env:RUNNER_TEMP 'deleted-terminal-pair'
+          $ps51 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $ps51 -NoProfile -STA -File tests/ReminderSnapshot.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Exact native fixture failed.' }
+          $files=@(Get-ChildItem -LiteralPath $env:DELETED_TERMINAL_PAIR_OUTPUT -File -Filter '*.jsonl')
+          if ($files.Count -ne 2) { throw 'Expected two synthetic native fixtures.' }
+          foreach($f in $files) { Write-Host "$($f.Name) $($f.Length) SHA256 $((Get-FileHash -LiteralPath $f.FullName).Hash)" }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AppShelf-DeletedTerminalPair-Exact-91280d4732b8b8d3c74308fbaf6cef1b7582b57d
+          path: ${{ runner.temp }}/deleted-terminal-pair/*.jsonl
+          if-no-files-found: error
+          retention-days: 14
