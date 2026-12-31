@@ -671,7 +671,8 @@ jobs:
           retention-days: 14
 
       - name: Require actual REM-001 popup evidence
-        if: github.ref_name == 'fix/rem001-notification-audit-win' && startsWith(github.event.head_commit.message, 'test: run full regression')
+        if: >-
+          ${{ github.ref_name == 'fix/rem001-notification-audit-win' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         shell: pwsh
         run: |
           foreach ($name in @('notification-collision','notification-more-menu','notification-exact-today','notification-move-picker')) {
@@ -682,7 +683,8 @@ jobs:
           }
 
       - name: Upload actual REM-001 notification WPF evidence
-        if: ${{ !cancelled() && github.ref_name == 'fix/rem001-notification-audit-win' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
+        if: >-
+          ${{ !cancelled() && github.ref_name == 'fix/rem001-notification-audit-win' && startsWith(github.event.head_commit.message, 'test: run full regression') }}
         uses: actions/upload-artifact@v6
         with:
           name: AppShelf-REM001-notification-audit-${{ github.sha }}
