@@ -40,6 +40,7 @@ try {
         }
         if ($file -eq 'Reminders.cs') {
             $text = $text.Replace('DateTime.Now', 'IndependentAudit.Now')
+            $text = $text.Replace('PlayNotificationSound(NotificationKind.Reminder);', 'IndependentAudit.AlertSignals++; PlayNotificationSound(NotificationKind.Reminder);')
             $text = $text.Replace('TimeZoneInfo.Local.IsInvalidTime(', 'IndependentAudit.TestZone.IsInvalidTime(')
             $pattern = 'MessageBox.Show\(this, UiLanguage\.T\("[^"\r\n]*\\n", "[^"\r\n]*\\n"\) \+ error.Message,\s*"AppShelf", MessageBoxButton.OK, MessageBoxImage.Error\);'
             if ([regex]::Matches($text, $pattern).Count -ne 2) { throw 'Reminder error boundaries missing.' }
@@ -4820,6 +4821,7 @@ public static partial class IndependentAudit
         Case("closed one-off requires a new due date and unique ID", SelectionReactivation);
         Case("delete a series including closed, moved and queued alerts after a failed save", DeleteSeriesWithAlert);
         Case("pending alerts remain actionable", CleanupOpenAlert);
+        Case("REM-001 notification: independent coincident slots, refreshed title and tooltips, exact navigation and move", NotificationAuditPopup);
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("current views preserve stored records", CleanupScopes);
@@ -4882,6 +4884,7 @@ public static partial class IndependentAudit
 }
 '@
     $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'TodayProbe.cs'))
+    $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ReminderAlertAuditProbe.cs'))
     if ($OccurrencePair) {
         $sources += [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'OccurrencePairProbe.cs'))
     }

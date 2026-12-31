@@ -4087,18 +4087,24 @@ namespace AppShelf
                 return;
             }
             _openReminderAlertIds.UnionWith(ids);
-            var alertEpochs = new Dictionary<string, string>(StringComparer.Ordinal);
+            // A card belongs to one delivery of one exact occurrence. A rename
+            // is harmless, but a changed schedule/deadline must not let an old
+            // button act on a newly delivered version of the same record.
+            var alertTargets = new Dictionary<string, ReminderItem>(StringComparer.Ordinal);
             foreach (string alertId in ids)
             {
                 var row = _reminderDocument.Reminders.Find(x => x.Id == alertId);
-                if (row != null) alertEpochs[alertId] = row.ScheduleEpoch;
+                if (row != null) alertTargets[alertId] = row.Copy();
             }
             Func<string,bool> currentAlert = delegate(string alertId)
             {
                 var row = _reminderDocument.Reminders.Find(x => x.Id == alertId);
-                string epoch;
-                return row != null && !ReminderStore.IsInbox(row) && alertEpochs.TryGetValue(alertId,out epoch) &&
-                    row.ScheduleEpoch == epoch && row.PendingAlert;
+                ReminderItem target;
+                return row != null && !ReminderStore.IsInbox(row) && alertTargets.TryGetValue(alertId,out target) &&
+                    row.ScheduleEpoch == target.ScheduleEpoch && row.ParentId == target.ParentId &&
+                    row.OriginalDueLocal == target.OriginalDueLocal && row.DueLocal == target.DueLocal &&
+                    row.PendingAlert && !row.AwaitingRestoreCheck && ParentAllowsDelivery(row) &&
+                    !ReminderStore.IsTaskClosed(row);
             };
             PlayNotificationSound(NotificationKind.Reminder);
             try
@@ -4114,6 +4120,10 @@ namespace AppShelf
                 ids.Count == 1 ? 510 : 630, ids.Count == 1 ? 355 : 505);
             _reminderAlertWindow = dialog;
             dialog.Topmost = true;
+            // Opening the planner or its existing move picker must not leave
+            // this popup covering the new view. Returning to the popup restores
+            // its normal topmost behaviour.
+            dialog.Activated += delegate { dialog.Topmost = true; };
             dialog.ShowInTaskbar = true;
             dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             DockPanel layout = new DockPanel { Margin = new Thickness(20) };
@@ -4155,7 +4165,6 @@ namespace AppShelf
             };
 
             Dictionary<string, Border> alertCards = new Dictionary<string, Border>(StringComparer.Ordinal);
-            Dictionary<string, TextBlock> alertTitles = new Dictionary<string, TextBlock>(StringComparer.Ordinal);
             Dictionary<string, Button> skipButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
             Dictionary<string, Button> skipDayButtons = new Dictionary<string, Button>(StringComparer.Ordinal);
             var refreshIntervals = new Dictionary<string, Action>(StringComparer.Ordinal);
@@ -4174,7 +4183,7 @@ namespace AppShelf
                     ReminderItem item = _reminderDocument.Reminders.Find(delegate(ReminderItem row) { return row.Id == id; });
                     if (item == null || !currentAlert(id) || !ParentAllowsDelivery(item) || ReminderStore.IsTaskCompleted(item))
                         completed(id, alertCards[id]);
-                    else { alertTitles[id].Text = item.Title; updateSkipOptions(id, snapshot); refreshIntervals[id](); }
+                    else { updateSkipOptions(id, snapshot); refreshIntervals[id](); }
                 }
             };
             for (int i = 0; i < ids.Count; i++)
@@ -4192,13 +4201,19 @@ namespace AppShelf
                 };
                 rows.Children.Add(card);
                 alertCards.Add(occurrenceId, card);
+                card.Tag = occurrenceId;
+                System.Windows.Automation.AutomationProperties.SetAutomationId(card, "reminder-alert-occurrence");
                 StackPanel panel = new StackPanel();
                 card.Child = panel;
                 TextBlock message = Text(title, 14, WhiteBrush);
                 message.FontWeight = FontWeights.SemiBold;
                 message.TextWrapping = TextWrapping.Wrap;
                 panel.Children.Add(message);
-                alertTitles.Add(occurrenceId, message);
+                TextBlock deadline = Text("", 12, MutedBrush);
+                deadline.TextWrapping = TextWrapping.Wrap;
+                deadline.Margin = new Thickness(0, 4, 0, 0);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(deadline, "reminder-alert-deadline");
+                panel.Children.Add(deadline);
 
                 WrapPanel buttons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
                 panel.Children.Add(buttons);
@@ -4243,10 +4258,21 @@ namespace AppShelf
                 buttons.Children.Add(options);
                 Action rebuild = delegate
                 {
+                    // A context menu can be open when a peer changes the
+                    // occurrence. Do not leave its stale captured actions visible.
+                    foreach (UIElement option in options.Children)
+                    {
+                        var prior = option as Button;
+                        if (prior != null && prior.ContextMenu != null) prior.ContextMenu.IsOpen = false;
+                    }
                     options.Children.Clear();
                     var clock = DateTime.Now;
                     var slot = AlertSlot(occurrenceId, clock);
                     if (slot == null) return;
+                    // All labels (including quick-action tooltips) use the same
+                    // live snapshot, not the title captured when delivery began.
+                    message.Text = slot.Expected.Title;
+                    deadline.Text = AlertDeadlineLabel(slot, clock);
                     Action<int, DateTime> apply = delegate(int minutes, DateTime shown)
                     {
                         if (!ids.Contains(occurrenceId) || !currentAlert(occurrenceId) || !CommitAlertSnooze(slot, minutes, shown))
@@ -4258,13 +4284,34 @@ namespace AppShelf
                         DateTime target;
                         if (!TryPlanSnoozeTarget(slot, interval, clock, out target)) continue;
                         Button button = ActionButton(SnoozeLabel(interval, target), false);
-                        button.ToolTip = UiLanguage.T("Отложить только «", "Snooze only «") + title + "» · " +
+                        button.ToolTip = UiLanguage.T("Отложить только «", "Snooze only «") + slot.Expected.Title + "» · " +
                             SnoozeLabel(interval, target);
                         button.Margin = new Thickness(0, 0, 6, 7);
                         button.Click += delegate { apply(interval, target); };
                         options.Children.Add(button);
                     }
                     var menu = ReminderPlanMenu();
+                    AddPlanMenuItem(menu, "alert-open", UiLanguage.T("Открыть срабатывание", "Open occurrence"),
+                        delegate
+                        {
+                            if (!ids.Contains(occurrenceId) || !currentAlert(occurrenceId)) return;
+                            OpenReminderAlertOccurrence(occurrenceId);
+                        });
+                    if (CanMovePlanSlot(slot, clock))
+                        AddPlanMenuItem(menu, "alert-move", UiLanguage.T("Перенести…", "Move…"),
+                            delegate
+                            {
+                                if (!ids.Contains(occurrenceId) || !currentAlert(occurrenceId) ||
+                                    !CanMovePlanSlot(slot, DateTime.Now)) return;
+                                dialog.Topmost = false;
+                                try { OpenMovePicker(slot.Expected, slot, true); }
+                                finally
+                                {
+                                    // A successful move may close the last card.
+                                    // Keep any remaining cards available as before.
+                                    if (dialog.IsVisible) { dialog.Topmost = true; dialog.Activate(); }
+                                }
+                            });
                     var presets = PlanIntervals();
                     presets.UnionWith(new[] { 120, 180, 360, 720, 1440, _config.SnoozeLastMinutes });
                     foreach (int value in presets)
@@ -6583,6 +6630,37 @@ namespace AppShelf
         private static string ReminderWidgetEntryId(PlanSlot slot)
         {
             return slot.Expected.Repeat == "once" ? slot.Expected.Id : ReminderStore.OccurrenceId(slot.Expected, slot.Due);
+        }
+
+        // A known notification target is an occurrence ID, not a title,
+        // a series ID or whichever notification was delivered most recently.
+        // The latter (legacy transport) still uses the existing generic route.
+        private void OpenReminderAlertOccurrence(string id)
+        {
+            if (_reminderAlertWindow != null && _reminderAlertWindow.IsVisible)
+                _reminderAlertWindow.Topmost = false;
+            var slot = AlertSlot(id, DateTime.Now);
+            if (slot == null || !slot.Expected.PendingAlert || slot.Expected.AwaitingRestoreCheck)
+            {
+                ShowRemindersWindow();
+                // Clear any earlier exact selection; never leave a different
+                // occurrence looking as though this obsolete click selected it.
+                if (_openReminderToday != null) _openReminderToday();
+                return;
+            }
+            OpenReminderWidgetOccurrence(slot);
+        }
+
+        internal static string AlertDeadlineLabel(PlanSlot slot, DateTime now)
+        {
+            string label = slot.Due.ToString(slot.Due.Date == now.Date ? "HH:mm" : "dd.MM.yyyy, HH:mm",
+                CultureInfo.InvariantCulture);
+            string origin = PlanOriginLabel(slot, true);
+            // Only claim normal schedule when the original is actually known.
+            if (origin == null && !slot.Expected.MovedByUser && !slot.Expected.Snoozed &&
+                PlanOriginalSlot(slot) == slot.Due)
+                origin = UiLanguage.T("По расписанию", "Scheduled");
+            return origin == null ? label : label + " · " + origin;
         }
 
         private void OpenReminderWidgetOccurrence(PlanSlot slot)

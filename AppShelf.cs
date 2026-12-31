@@ -5703,6 +5703,12 @@ namespace AppShelf
                     ShowPluginManagerSection(this, true, identifiedRequest.TargetIds);
                     break;
                 case NotificationDestination.Reminders:
+                    var targets = identifiedRequest.TargetIds;
+                    if (targets.Length == 1)
+                    {
+                        OpenReminderAlertOccurrence(targets[0]);
+                        break;
+                    }
                     if (_reminderAlertWindow != null && _reminderAlertWindow.IsVisible &&
                         _openReminderAlertIds.Overlaps(identifiedRequest.TargetIds))
                     {
