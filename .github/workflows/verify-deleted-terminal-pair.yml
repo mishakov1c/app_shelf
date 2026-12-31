@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 91280d4732b8b8d3c74308fbaf6cef1b7582b57d
+          ref: 3892fa6a6414fa87ba0505a351327791d6d8d854
           persist-credentials: false
       - name: Run exact product native deleted-series two-peer tests and export wire
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD) -ne '91280d4732b8b8d3c74308fbaf6cef1b7582b57d') { throw 'Wrong candidate' }
+          if ((git rev-parse HEAD) -ne '3892fa6a6414fa87ba0505a351327791d6d8d854') { throw 'Wrong candidate' }
           $probe = 'tests/SnapshotProbe.cs'
           $body = [IO.File]::ReadAllText($probe)
           $find = 'else Run();'
@@ -33,7 +33,7 @@ jobs:
           foreach($f in $files) { Write-Host "$($f.Name) $($f.Length) SHA256 $((Get-FileHash -LiteralPath $f.FullName).Hash)" }
       - uses: actions/upload-artifact@v6
         with:
-          name: AppShelf-DeletedTerminalPair-Exact-91280d4732b8b8d3c74308fbaf6cef1b7582b57d
+          name: AppShelf-DeletedTerminalPair-Exact-3892fa6a6414fa87ba0505a351327791d6d8d854
           path: ${{ runner.temp }}/deleted-terminal-pair/*.jsonl
           if-no-files-found: error
           retention-days: 14
