@@ -279,6 +279,18 @@ jobs:
               }
             } }, Name)
           }
+          if ($env:GITHUB_REF_NAME -eq 'fix/rem001-notification-audit-win') {
+            # Prioritize actual popup/notification regressions; retain every test package.
+            $tests = @($tests | Sort-Object @{ Expression = {
+              switch ($_.Name) {
+                'ReminderPanelAudit.Tests.ps1' { 0 }
+                'ReminderDeliveryProcess.Tests.ps1' { 1 }
+                'ReminderSnapshot.Tests.ps1' { 2 }
+                'ReminderEditorUpgrade.Tests.ps1' { 3 }
+                default { 4 }
+              }
+            } }, Name)
+          }
           foreach ($test in $tests) {
             Write-Host "START $($test.Name)"
             $process = New-Object System.Diagnostics.Process

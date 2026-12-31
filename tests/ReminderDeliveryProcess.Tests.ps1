@@ -141,6 +141,22 @@ public static class DeliveryProcessCheck {
                 } else if (stage == "snooze") {
                     Button button = Buttons(alert).Find(b => Convert.ToString(b.Content).StartsWith("10 ", StringComparison.Ordinal));
                     Assert(button != null, "Quick snooze missing");
+                    // The real planner intentionally rejects a snooze whose
+                    // displayed minute has expired. A test must not click that
+                    // obsolete label at a wall-clock minute boundary and get
+                    // stuck behind the legitimate warning modal.
+                    DateTime clickedAt = DateTime.Now;
+                    string caption = Convert.ToString(button.Content);
+                    string expected = clickedAt.AddMinutes(10).ToString("HH:mm",
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    if (clickedAt.Second >= 54 || !caption.EndsWith(expected, StringComparison.Ordinal))
+                    {
+                        Console.WriteLine("Wait for current snooze label: clock=" +
+                            clickedAt.ToString("HH:mm:ss.fff") + "; shown=" + caption + "; expected=" + expected);
+                        return;
+                    }
+                    Console.WriteLine("Click current snooze: clock=" + clickedAt.ToString("HH:mm:ss.fff") +
+                        "; shown=" + caption + "; expected=" + expected);
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     doc = Load();
                     DateTime snoozed;
@@ -216,10 +232,21 @@ public static class DeliveryProcessCheck {
         $err = Join-Path $temp ($stage + '.err')
         $arguments = @($stage, '--legacy-notifications')
         if ($stage -ne 'on-time' -and $stage -ne 'snooze') { $arguments += '--tray' }
+        # Keep enough wall-clock time to deliver, paint and verify the
+        # timestamped quick action before its next valid-minute transition.
+        if ($stage -eq 'snooze') {
+            while ([DateTime]::Now.Second -ge 42) { Start-Sleep -Milliseconds 250 }
+        }
+        Write-Output "START process/native-window delivery $stage at $([DateTime]::Now.ToString('HH:mm:ss.fff'))"
         $process = Start-Process -FilePath $options.OutputAssembly -ArgumentList $arguments -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
         $handle = $process.Handle
         try {
-            if (-not $process.WaitForExit(30000)) { $process.Kill(); throw "Timeout: $stage" }
+            if (-not $process.WaitForExit(30000)) {
+                $process.Kill(); $process.WaitForExit()
+                Get-Content -LiteralPath $out -ErrorAction SilentlyContinue
+                Get-Content -LiteralPath $err -ErrorAction SilentlyContinue
+                throw "Timeout: $stage"
+            }
             Get-Content -LiteralPath $out
             if ($process.ExitCode -ne 0) { throw (Get-Content -LiteralPath $err -Raw) }
         } finally { $process.Dispose() }
