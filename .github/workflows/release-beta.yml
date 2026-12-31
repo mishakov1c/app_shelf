@@ -1008,3 +1008,72 @@ jobs:
             throw 'Private draft metadata or asset mismatch.'
           }
           Write-Host "PASS private draft $($draft.databaseId); target $candidate; asset 2808320 SHA256 $expectedHash. No public feed changed."
+
+  rem001-notification-publish-draft:
+    if: >-
+      ${{ github.ref_name == 'fix/rem001-notification-audit-win' && github.event.head_commit.message == 'release-beta: AppShelf 2.45.0-beta.1 publish verified draft' }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - name: Publish only exact coordinated draft and verify public asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '2.45.0-beta.1'
+          $candidate = '6239a27d7362260364eb8b0ed11a8702a720431e'
+          $digest = 'sha256:3c6edc4b2f4b744ad4a598d9bf4d49b40faa337d7a556ab45e7dc9848c9a35ca'
+          $id = '505488208'
+          $api = "repos/$env:GITHUB_REPOSITORY/releases/$id"
+          $draft = gh api $api | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$draft.id -ne $id -or !$draft.draft -or !$draft.prerelease -or
+              $draft.tag_name -ne $version -or $draft.target_commitish -ne $candidate -or
+              $draft.assets.Count -ne 1 -or $draft.assets[0].name -ne 'AppShelf.exe' -or
+              $draft.assets[0].size -ne 2808320 -or $draft.assets[0].digest -ne $digest) { throw 'Exact verified draft mismatch.' }
+          $gate = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/52985416599" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $gate.head_sha -ne '596abbdbd6764ee3ff1ff1118c42b42ce66ffad7' -or $gate.status -ne 'completed' -or $gate.conclusion -ne 'success') {
+            throw 'Private draft gate did not pass.'
+          }
+          $peer = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.7.0-beta.1' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
+          $peerAsset = @($peer.assets | Where-Object { [string]$_.id -eq '978711013' })
+          if ([string]$peer.id -ne '505511370' -or $peer.draft -or !$peer.prerelease -or
+              $peerAsset.Count -ne 1 -or $peerAsset[0].size -ne 15820955 -or
+              $peerAsset[0].digest -ne 'sha256:3134baa3a970fb9abcbd1eaa729e5167b41726ec20120fe86d3f7153cb68cbfc') {
+            throw 'Android exact published peer mismatch.'
+          }
+          $peerRef = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/git/ref/tags/v1.7.0-beta.1' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
+          if (!$peerRef.object.sha.StartsWith('967ff150')) { throw 'Android published tag mismatch.' }
+          $stable = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $stable.tag_name -ne '2.44.0' -or $stable.draft -or $stable.prerelease) { throw 'Stable baseline changed.' }
+          $public = gh api --method PATCH $api -F draft=false -F prerelease=true -f make_latest=false | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $public.draft -or !$public.prerelease -or [string]$public.id -ne $id) { throw 'Publication failed.' }
+          $tag = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $tag.object.type -ne 'commit' -or $tag.object.sha -ne $candidate) { throw 'Published tag differs from tested source.' }
+          $visible = $null
+          for ($i=1; $i -le 8; $i++) {
+            try {
+              $visible = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$version" -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
+              break
+            } catch { if ($i -eq 8) { throw }; Start-Sleep -Seconds 10 }
+          }
+          if ($visible.draft -or !$visible.prerelease -or [string]$visible.id -ne $id -or
+              $visible.assets.Count -ne 1 -or $visible.assets[0].size -ne 2808320 -or $visible.assets[0].digest -ne $digest) {
+            throw 'Public metadata mismatch.'
+          }
+          $download = Join-Path $env:RUNNER_TEMP 'AppShelf-public.exe'
+          Invoke-WebRequest -Uri $visible.assets[0].browser_download_url -OutFile $download
+          $file = Get-Item -LiteralPath $download
+          if ($file.Length -ne 2808320 -or $file.VersionInfo.ProductVersion -ne $version -or
+              ('sha256:' + (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant()) -ne $digest) {
+            throw 'Public EXE exact bytes mismatch.'
+          }
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $latest.id -ne $stable.id -or $latest.tag_name -ne '2.44.0') { throw 'Stable latest changed.' }
+          Write-Host "PASS public prerelease $id asset $($visible.assets[0].id), tag $candidate, size 2808320 $digest. Stable 2.44.0 unchanged. Update feed intentionally held."
