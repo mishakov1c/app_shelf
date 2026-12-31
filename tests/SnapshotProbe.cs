@@ -938,8 +938,8 @@ internal static class SnapshotProbe
     // Native Android envelope bytes are decoded by the Windows wire reader.
     // Recreate only the synthetic persisted pre-existing queue in a separate
     // SQLite journal and pass a validated, exact inventory to the same
-    // transactional merge used by the normal client. Actual network entry
-    // point/restart is covered by DeletedTerminalQueueReconciliation below.
+    // transactional merge, bound snapshot validation and actual sync entry point,
+    // including restart. No product code is modified by this fixture.
     private static void DeletedTerminalNativeImport(string folder)
     {
         Check(!String.IsNullOrEmpty(folder)&&Directory.Exists(folder),"native deleted terminal input missing");
@@ -991,18 +991,31 @@ internal static class SnapshotProbe
                     }
                     sql.Exec("COMMIT;");
                 }
-                var proof=new ReminderFieldMerge.Views();proof.PrepareDeletedTerminalQueue(db.ReadSnapshotPendingChanges());
-                var head=root.Child.Files.Select(p=>ReminderSnapshotV2.Decode(space,p.Key,p.Value)).First(h=>!h.Control);
-                var snap=ReminderSnapshotV2.Create(space,head.Writer,head.Sequence+1,new List<ReminderSyncEnvelope>{accepted});
-                snap.Version=head.Version;snap.Gate=head.Gate;
-                string raw=snap.Encode();proof.ObserveTerminalHead(ReminderSnapshotV2.Decode(space,snap.Name(raw),raw));
-                proof.VerifiedChoiceInventory=true;proof.VerifiedActiveInboxInventory=active;
-                var result=db.ApplyRemoteSeries(new[]{accepted},space,proof);
+                var state=db.LoadSnapshots(space);
+                var heads=root.Child.Files.ToList().Where(p=>!ReminderSnapshotV2.Decode(space,p.Key,p.Value).Control).ToList();
+                Check(heads.Count==2,"native Android fixture needs two verified heads");
+                foreach(var pair in heads)
+                {
+                    var head=ReminderSnapshotV2.Decode(space,pair.Key,pair.Value);
+                    var snap=ReminderSnapshotV2.Create(space,head.Writer,head.Sequence+1,new List<ReminderSyncEnvelope>{accepted});
+                    snap.Version=head.Version;snap.Gate=head.Gate;
+                    string raw=snap.Encode(),name=snap.Name(raw);
+                    root.Child.Files.Remove(pair.Key);root.Child.Files.Add(name,raw);
+                    state.Remove(pair.Key);state[name]=raw;
+                    if(state["own"]==pair.Key)state["own"]=name;
+                }
+                db.SaveSnapshots(state,null);
+                var result=client.Synchronize();
                 var remain=db.ReadPendingChanges(Int32.MaxValue);
-                Check(result.Conflicts.Count==0&&result.SkippedOccurrences==(crossAuthor?pending.Count:unrelated.Count)&&
-                    remain.Count==(crossAuthor?pending.Count:unrelated.Count)&&
+                Check(result.ConflictCount==0&&result.SkippedOccurrences==(crossAuthor?pending.Count:unrelated.Count)&&
+                    result.Uploaded==0&&remain.Count==(crossAuthor?pending.Count:unrelated.Count)&&
                     (crossAuthor?pending:unrelated).All(e=>remain.Any(r=>r.SameEnvelope(e)))&&
                     Read(db).Reminders.Count==0,"native Android terminal queue reconciliation was not exact");
+                var restarted=new SqliteReminderStore(path);
+                var repeat=new ReminderSyncClient(restarted,root).Synchronize();
+                Check(repeat.ConflictCount==0&&repeat.PendingCount==remain.Count&&
+                    repeat.SkippedOccurrences==result.SkippedOccurrences&&Read(restarted).Reminders.Count==0,
+                    "native paired restart changed retained queue");
                 Console.WriteLine("PASS native Android deleted-series wire {0} {1}: exact pending count {2}, no resurrection",
                     Path.GetFileName(file),crossAuthor?"other-author retained":"same-author settled",remain.Count);
             }
@@ -1126,6 +1139,7 @@ internal static class SnapshotProbe
             Active=true,ExplicitlyActive=true,DueLocal=slot.Original,ScheduleEpoch=Guid.NewGuid().ToString("D")};
         var mismatchedRoot=new ReminderSyncEnvelope{Collection="reminders",RecordId=slot.Series,DeviceId="other-root-author",
             Counter=10,SchemaVersion=2,Payload=ReminderSyncSeries.Project(mismatchedRule).Encode()};
+        mismatchedRoot.Payload=ReminderFieldMerge.Stamp(mismatchedRoot,null);
         Check(!check(new[]{tombstone,mismatchedRoot},true),"different generation accepted");
         var wrongAuthor=new ReminderSyncEnvelope{Collection="reminders",RecordId=slot.Series,DeviceId="other-writer",
             Counter=999,SchemaVersion=1,Payload=null};

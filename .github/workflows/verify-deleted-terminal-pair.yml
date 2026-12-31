@@ -1,39 +1,79 @@
-name: Exact AppShelf deleted-series queue native wire fixture
+name: Exact AppShelf import of Android deleted-series queue fixture
 on:
   push:
     branches: [verify/rem002-deleted-terminal-pair-win]
 permissions:
   contents: read
+  actions: read
 jobs:
-  fixture:
+  paired-import:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 3892fa6a6414fa87ba0505a351327791d6d8d854
+          path: proof-source
           persist-credentials: false
-      - name: Run exact product native deleted-series two-peer tests and export wire
+      - uses: actions/checkout@v5
+        with:
+          ref: 3892fa6a6414fa87ba0505a351327791d6d8d854
+          path: candidate
+          persist-credentials: false
+      - name: Verify exact Android-produced native artifact and run actual Windows sync
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ((git rev-parse HEAD) -ne '3892fa6a6414fa87ba0505a351327791d6d8d854') { throw 'Wrong candidate' }
-          $probe = 'tests/SnapshotProbe.cs'
-          $body = [IO.File]::ReadAllText($probe)
-          $find = 'else Run();'
-          $replacement = 'else { dir=Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()); Directory.CreateDirectory(dir); AppProfile.Configure(dir); ConfigStore.UseDataDirectory(dir); DeletedTerminalQueueReconciliation(); }'
-          if (!$body.Contains($find)) { throw 'Expected isolated test entrypoint not found.' }
-          [IO.File]::WriteAllText($probe,$body.Replace($find,$replacement),[Text.UTF8Encoding]::new($false))
-          $env:DELETED_TERMINAL_PAIR_OUTPUT = Join-Path $env:RUNNER_TEMP 'deleted-terminal-pair'
-          $ps51 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          Set-Location candidate
+          if ((git rev-parse HEAD) -ne '3892fa6a6414fa87ba0505a351327791d6d8d854') { throw 'Wrong Windows candidate.' }
+          $repo='mishakov1c/PocketHub';$runId='53016776921';$jobId='164159788828'
+          $producer='038e7d78f8533dcbfcad5a7c2cfd11954e75d3a0';$artifactId='18351491399'
+          $archiveHash='6050617ed7fe4eccefb0b01c35774a0c004c0030fd8263f7f6a577475987799b';$archiveSize=998
+          $run=gh api "repos/$repo/actions/runs/$runId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $producer -or ($run.status -eq 'completed' -and $run.conclusion -ne 'success')) {
+            throw 'Wrong Android fixture producer.'
+          }
+          $job=gh api "repos/$repo/actions/jobs/$jobId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$job.run_id -ne $runId -or
+              ($job.status -eq 'completed' -and $job.conclusion -ne 'success')) {
+            throw 'Wrong Android native fixture producing job.'
+          }
+          foreach ($name in @('Run unit tests and build debug APK','Require exact accepted-deletion queue regression and interop fixture',
+              'Upload synthetic accepted deletion proof fixture','Verify exact AppShelf candidate wire and Android response')) {
+            if (@($job.steps | Where-Object { $_.name -eq $name -and $_.conclusion -eq 'success' }).Count -ne 1) {
+              throw "Missing exact successful native Android gate: $name"
+            }
+          }
+          $artifact=gh api "repos/$repo/actions/artifacts/$artifactId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$artifact.id -ne $artifactId -or $artifact.expired -or
+              $artifact.workflow_run.head_sha -ne $producer -or [string]$artifact.workflow_run.id -ne $runId -or
+              $artifact.digest -ne "sha256:$archiveHash" -or $artifact.size_in_bytes -ne $archiveSize) { throw 'Android artifact metadata differs.' }
+          $archive=Join-Path $env:RUNNER_TEMP 'android-deleted-terminal.zip'
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$repo/actions/artifacts/$artifactId/zip" -Headers @{
+            'Authorization'="Bearer $env:GH_TOKEN"; 'User-Agent'='AppShelf exact native pair verification'
+          } -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne $archiveSize -or
+              (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $archiveHash) { throw 'Downloaded exact native archive differs.' }
+          $folder=Join-Path $env:RUNNER_TEMP 'android-deleted-terminal'
+          Expand-Archive -LiteralPath $archive -DestinationPath $folder
+          $files=@(Get-ChildItem -LiteralPath $folder -Recurse -File)
+          if ($files.Count -ne 2) { throw 'Expected exactly two native files.' }
+          foreach ($spec in @(
+              @{Name='android-deleted.jsonl';Size=1015;Hash='118e9cbdb2409daeeba0b430b5cc502d5af2978967d8d3358ba2c2c63938b6a9'},
+              @{Name='android-deleted-active.jsonl';Size=1133;Hash='eb5ead9d33f5740ecb0f82e495ea8559a4041e27d137f02369430754fc3c2f6a'})) {
+            $match=@($files | Where-Object Name -eq $spec.Name)
+            if ($match.Count -ne 1 -or $match[0].Length -ne $spec.Size -or
+                (Get-FileHash -LiteralPath $match[0].FullName -Algorithm SHA256).Hash -ne $spec.Hash) {
+              throw "Exact native Android wire file differs: $($spec.Name)"
+            }
+          }
+          # Only replace the disposable test harness; all product source and
+          # normal provider/SQLite client code is the exact tested candidate.
+          Copy-Item -LiteralPath ../proof-source/tests/SnapshotProbe.cs -Destination tests/SnapshotProbe.cs
+          $env:HISTORICAL_OCCURRENCE_PAIR_MODE='deleted-terminal-import'
+          $env:DELETED_TERMINAL_PAIR_INPUT=$folder
+          $ps51="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
           & $ps51 -NoProfile -STA -File tests/ReminderSnapshot.Tests.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Exact native fixture failed.' }
-          $files=@(Get-ChildItem -LiteralPath $env:DELETED_TERMINAL_PAIR_OUTPUT -File -Filter '*.jsonl')
-          if ($files.Count -ne 2) { throw 'Expected two synthetic native fixtures.' }
-          foreach($f in $files) { Write-Host "$($f.Name) $($f.Length) SHA256 $((Get-FileHash -LiteralPath $f.FullName).Hash)" }
-      - uses: actions/upload-artifact@v6
-        with:
-          name: AppShelf-DeletedTerminalPair-Exact-3892fa6a6414fa87ba0505a351327791d6d8d854
-          path: ${{ runner.temp }}/deleted-terminal-pair/*.jsonl
-          if-no-files-found: error
-          retention-days: 14
+          if ($LASTEXITCODE -ne 0) { throw 'Actual Windows sync of Android fixture failed.' }
+          Write-Host "PASS exact Android-produced artifact $artifactId consumed by Windows candidate 3892fa6a6414fa87ba0505a351327791d6d8d854; SHA256 $archiveHash."
