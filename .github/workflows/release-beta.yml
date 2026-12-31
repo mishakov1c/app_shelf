@@ -13,7 +13,7 @@ permissions:
 jobs:
   publish:
     if: >-
-      ${{ startsWith(github.event.head_commit.message, 'release-beta: AppShelf ') && !startsWith(github.event.head_commit.message, 'release-beta: AppShelf 2.42.0-beta.1') && !startsWith(github.event.head_commit.message, 'release-beta: AppShelf 2.42.0-beta.3') }}
+      ${{ startsWith(github.event.head_commit.message, 'release-beta: AppShelf ') && !startsWith(github.event.head_commit.message, 'release-beta: AppShelf 2.42.0-beta.1') && !startsWith(github.event.head_commit.message, 'release-beta: AppShelf 2.42.0-beta.3') && !startsWith(github.event.head_commit.message, 'release-beta: AppShelf 2.45.0-beta.1') }}
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -908,3 +908,103 @@ jobs:
           }
           Write-Host "PASS private paired Inbox draft only; target $env:GITHUB_SHA, asset $($asset[0].name) $($asset[0].size) $($asset[0].digest)."
           Write-Host 'No public update feed was changed.'
+
+  rem001-notification-draft:
+    if: >-
+      ${{ github.ref_name == 'fix/rem001-notification-audit-win' && github.event.head_commit.message == 'release-beta: AppShelf 2.45.0-beta.1' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Require exact green candidate and prepare private paired draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = '6239a27d7362260364eb8b0ed11a8702a720431e'
+          $version = '2.45.0-beta.1'
+          $runId = '52975770345'
+          $jobId = '164022510647'
+          $artifactId = '18335122538'
+          $expectedHash = '3c6edc4b2f4b744ad4a598d9bf4d49b40faa337d7a556ab45e7dc9848c9a35ca'
+          $archiveHash = 'sha256:dcdc27f15a5c2d071736af69b56e31df3e9d177b911aade3cb2dc6186dbfb7bd'
+          $parents = @(git cat-file -p HEAD | Where-Object { $_ -match '^parent ' })
+          $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 1 -or $parents[0] -ne "parent $candidate" -or
+              $changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/release-beta.yml') {
+            throw 'Release-only direct child of the exact tested candidate required.'
+          }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $candidate -or $run.head_branch -ne 'fix/rem001-notification-audit-win' -or
+              $run.path -ne '.github/workflows/build-windows.yml' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') {
+            throw 'Pinned candidate CI not green or identity differs.'
+          }
+          $job = gh api "repos/$env:GITHUB_REPOSITORY/actions/jobs/$jobId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$job.run_id -ne $runId -or $job.conclusion -ne 'success') { throw 'Candidate job mismatch.' }
+          foreach ($name in @('Build AppShelf with .NET Framework','Verify executable','Run full isolated Windows PowerShell 5.1 STA regression tests',
+              'Verify Inbox shared golden wire fixtures and isolated two-device exchange','Require actual REM-001 popup evidence',
+              'Verify candidate artifact matches the tested EXE','Upload Windows application')) {
+            if (@($job.steps | Where-Object { $_.name -eq $name -and $_.conclusion -eq 'success' }).Count -ne 1) {
+              throw "Missing gate: $name"
+            }
+          }
+          $log = gh run view $runId --job $jobId --log | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to read the pinned job log.' }
+          foreach ($marker in @("Upgrade verification commit $candidate; compiled candidate SHA256 $($expectedHash.ToUpperInvariant())",
+              'PASS exact Today upgrade published 2.44.0 -> candidate 2.45.0-beta.1',
+              'PASS exact Today upgrade published 2.44.0-beta.5 -> candidate 2.45.0-beta.1',
+              'PASS REM-001 notification: independent coincident slots, refreshed title and tooltips, exact navigation and move',
+              'Independent audit passed=93; failed=0')) {
+            if (!$log.Contains($marker)) { throw "Missing gate in exact log: $marker" }
+          }
+          $native = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/52976122125" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $native.head_sha -ne 'fc8ad528d555a1c3a4f50448397086fadbb89190' -or $native.status -ne 'completed' -or $native.conclusion -ne 'success') {
+            throw 'Exact bidirectional proof not green.'
+          }
+          $artifact = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$artifactId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$artifact.id -ne $artifactId -or $artifact.name -ne "AppShelf-$candidate" -or
+              $artifact.expired -or $artifact.workflow_run.head_sha -ne $candidate -or
+              [string]$artifact.workflow_run.id -ne $runId -or $artifact.digest -ne $archiveHash) { throw 'Immutable artifact differs.' }
+          $folder = Join-Path $env:RUNNER_TEMP 'rem001-pinned-appshelf'
+          gh run download $runId --name "AppShelf-$candidate" --dir $folder
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned artifact download failed.' }
+          $files = @(Get-ChildItem -LiteralPath $folder -File -Recurse)
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'AppShelf.exe' -or $files[0].Length -ne 2808320 -or
+              $files[0].VersionInfo.ProductVersion -ne $version -or
+              (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw 'Downloaded executable differs from the pinned tested candidate.'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $files[0].FullName
+          Write-Host "Authenticode status: $($signature.Status); official Windows policy uses digest integrity, not signing."
+          if ($signature.Status -notin @('NotSigned','Valid')) { throw 'Unexpected candidate signature status.' }
+          $latest = gh release view --json tagName,isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $latest.tagName -ne '2.44.0' -or $latest.isDraft -or $latest.isPrerelease) { throw 'Stable channel changed.' }
+          $stableAsset = @($latest.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($stableAsset.Count -ne 1 -or $stableAsset[0].digest -ne 'sha256:dafcd99abb52c0a2a0cea827c8c5e4295d5c1715e80ccd860e0112c650e1b913') {
+            throw 'Stable asset changed.'
+          }
+          $existing = @(git ls-remote --refs origin "refs/tags/$version")
+          if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) { throw 'Refusing to create draft over existing tag.' }
+          $meta = Get-Content -LiteralPath VersionInfo.cs -Raw
+          $note = [regex]::Match($meta,'AssemblyMetadata\("AppShelf.ReleaseNotes",\s*"([^"]+)"\)')
+          if (!$note.Success -or !$meta.Contains('AssemblyInformationalVersion("2.45.0-beta.1")')) { throw 'Release metadata differs.' }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'rem001-release-notes.md'
+          [IO.File]::WriteAllText($notesFile,$note.Groups[1].Value,[Text.UTF8Encoding]::new($false))
+          gh release create $version $files[0].FullName --draft --prerelease --latest=false --title "AppShelf $version" --notes-file $notesFile --target $candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Private paired beta draft creation failed.' }
+          $draft = gh release view $version --json databaseId,isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$draft.isDraft -or !$draft.isPrerelease -or $draft.targetCommitish -ne $candidate -or
+              $draft.assets.Count -ne 1 -or $draft.assets[0].name -ne 'AppShelf.exe' -or
+              $draft.assets[0].size -ne 2808320 -or $draft.assets[0].digest -ne "sha256:$expectedHash") {
+            throw 'Private draft metadata or asset mismatch.'
+          }
+          Write-Host "PASS private draft $($draft.databaseId); target $candidate; asset 2808320 SHA256 $expectedHash. No public feed changed."
