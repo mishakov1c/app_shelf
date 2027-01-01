@@ -222,23 +222,45 @@ public static partial class IndependentAudit
     // The transport deliberately keeps the real exchange in a network read.
     // The UI must still commit independent occurrence actions to the SQLite
     // journal before that network request returns.
-    private sealed class HeldReminderCloud : IReminderSyncObjectStore, IDisposable
+    private sealed class HeldReminderCloud : IReminderSnapshotFolder, IDisposable
     {
-        private readonly IndicatorCloud inner = new IndicatorCloud();
-        internal readonly System.Threading.ManualResetEvent Entered = new System.Threading.ManualResetEvent(false);
-        internal readonly System.Threading.ManualResetEvent Resume = new System.Threading.ManualResetEvent(false);
+        private readonly Dictionary<string,string> files = new Dictionary<string,string>(StringComparer.Ordinal);
+        private readonly HeldReminderCloud controller, child;
+        internal readonly System.Threading.ManualResetEvent Entered, Resume;
         internal volatile bool Hold;
+        internal HeldReminderCloud()
+        {
+            Entered = new System.Threading.ManualResetEvent(false);
+            Resume = new System.Threading.ManualResetEvent(false);
+            controller = this; child = new HeldReminderCloud(this);
+        }
+        private HeldReminderCloud(HeldReminderCloud owner) { controller = owner; }
         public IList<string> ListNames()
         {
-            if (Hold)
+            if (controller.Hold)
             {
-                Entered.Set();
-                if (!Resume.WaitOne(20000)) throw new IOException("Synthetic network hold timed out");
+                controller.Entered.Set();
+                if (!controller.Resume.WaitOne(20000)) throw new IOException("Synthetic network hold timed out");
             }
-            return inner.ListNames();
+            return files.Keys.ToList();
         }
-        public string Read(string name) { return inner.Read(name); }
-        public void CreateIfAbsent(string name, string content) { inner.CreateIfAbsent(name, content); }
+        public string Read(string name)
+        {
+            string content;
+            if (!files.TryGetValue(name, out content)) throw new IOException("Missing synthetic cloud object");
+            return content;
+        }
+        public void CreateIfAbsent(string name, string content)
+        {
+            string previous;
+            if (files.TryGetValue(name, out previous))
+                Assert(previous == content, "Immutable synthetic snapshot changed");
+            else files.Add(name, content);
+        }
+        public IReminderSnapshotFolder SnapshotFolder() { return child; }
+        public IList<string> ListIfPresent() { return ListNames(); }
+        public void EnsureFolder() {}
+        public void Retire(string name) { files.Remove(name); }
         public void Dispose() { Resume.Set(); Entered.Dispose(); Resume.Dispose(); }
     }
 
@@ -257,8 +279,16 @@ public static partial class IndependentAudit
         try
         {
             ConfigStore.Save(new AppConfig { InterfaceLanguage = UiLanguage.Russian, ShowWeather = false,
-                ShowNetwork = false, MinimizeToTray = false, RdpKeepAwake = false });
+                ShowNetwork = false, MinimizeToTray = false, RdpKeepAwake = false,
+                GroupingEnabled = true, GroupLayoutMode = "canvas", BottomPanelOpacity = 70 });
             w = Open(seed: false);
+            w.Width = 930; w.Height = 720; Drain();
+            var ws = (PluginWidgetWorkspace)Get(w, "_pluginWidgets");
+            Click(AddButton);
+            var choices = MenuItemByName(AddMenu, "Встроенный виджет");
+            MenuItemByName(choices, "Напоминания").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            AddMenu.IsOpen = false; Drain();
+            var card = ReminderCard(ws);
             Assert((bool)Get(w, "_remindersCanSave"), "Synthetic SQLite profile did not activate");
             var a = Item("rapid-a", true, "once", Now.AddHours(1));
             var b = Item("rapid-b", true, "once", Now.AddHours(2));
@@ -269,6 +299,9 @@ public static partial class IndependentAudit
             ReminderStore.Save(Live(w));
             var client = ReminderStore.WithSyncWriter(store => new ReminderSyncClient(store, cloud));
             client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder, "before-sync.sqlite")));
+            client.Synchronize();
+            Assert(ReminderStore.WithSyncWriter(store => store.SnapshotEnabled()),
+                "Synthetic snapshot protocol was not activated");
             Call(w, "ReloadRemindersAfterCloudSync"); Drain();
             Call(w, "ShowRemindersWindow"); Drain();
             var list = (Window)Get(w, "_remindersWindow");
@@ -297,7 +330,9 @@ public static partial class IndependentAudit
             // queued cloud reload. An unrelated edit must be preserved.
             peer.Reminders.Single(x => x.Id == untouched.Id).Title = "Peer renamed unrelated";
             ReminderStore.Save(peer);
-            Mark(PlanControl<CheckBox>(list, "check", b.Title));
+            // Exercise the actual compact widget which shares the same mutation
+            // boundary but uses a different WPF action entry point.
+            Mark(Controls<CheckBox>(card).Single(x => Convert.ToString(x.ToolTip).Contains(b.Title)));
             var stored = ReminderStore.ReadPersisted(out warning, out safe);
             Assert(safe && stored.Reminders.Single(x => x.Id == a.Id).TaskCompleted == true &&
                 stored.Reminders.Single(x => x.Id == b.Id).TaskCompleted == true &&
