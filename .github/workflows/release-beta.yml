@@ -1118,11 +1118,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = '2.45.0-beta.3'
           $digest = 'sha256:3ecd583df519c066802e8effbce1702f4a947cde482044eea65c934facccee57'
-          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/__PUBLISH_RUN_ID__" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne '__PUBLISH_SHA__' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'Public candidate gate not green.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/53183471411" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne 'cbbc76e608c43c7f5f680150e0d7cfc9452bf727' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'Public candidate gate not green.' }
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$version" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $release.draft -or !$release.prerelease -or [string]$release.id -ne '506789984' -or
-              $release.assets.Count -ne 1 -or [string]$release.assets[0].id -ne '__PUBLIC_ASSET_ID__' -or $release.assets[0].size -ne 2815488 -or
+              $release.assets.Count -ne 1 -or [string]$release.assets[0].id -ne '985323575' -or $release.assets[0].size -ne 2815488 -or
               $release.assets[0].digest -ne $digest) { throw 'Public AppShelf exact artifact mismatch.' }
           $peer = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.7.0-beta.2' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
           $asset = @($peer.assets | Where-Object { [string]$_.id -eq '979774243' })
