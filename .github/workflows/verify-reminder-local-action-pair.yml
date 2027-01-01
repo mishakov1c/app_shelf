@@ -1,0 +1,180 @@
+name: Exact AppShelf beta.3 and published PocketHub native pair
+on:
+  push:
+    branches: [verify/reminder-local-action-pair-win]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android-peer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - name: Check out exact already published PocketHub peer
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: mishakov1c/PocketHub
+          ref: 038e7d78f8533dcbfcad5a7c2cfd11954e75d3a0
+          path: peer
+          persist-credentials: false
+      - name: Verify exact green AppShelf native fixture artifacts
+        working-directory: peer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=75975ba621d3afba71940cdd4a7c2a9074a4d336
+          run_id=53180135035
+          repo=mishakov1c/app_shelf
+          test "$(git rev-parse HEAD)" = 038e7d78f8533dcbfcad5a7c2cfd11954e75d3a0
+          gh api "repos/$repo/actions/runs/$run_id" > "$RUNNER_TEMP/app-run.json"
+          jq -e --arg sha "$candidate" '.head_sha==$sha and .head_branch=="fix/reminder-local-action-during-sync" and .path==".github/workflows/build-windows.yml" and .status=="completed" and .conclusion=="success"' "$RUNNER_TEMP/app-run.json"
+          gh api "repos/$repo/actions/runs/$run_id/artifacts?per_page=100" > "$RUNNER_TEMP/app-artifacts.json"
+          download_exact() {
+            local name="$1" target="$2" id digest size
+            local record="$RUNNER_TEMP/$target.json"
+            jq --arg n "$name" --arg sha "$candidate" --argjson run "$run_id" -e '
+              [.artifacts[]|select(.name==$n and .expired==false and .workflow_run.head_sha==$sha and .workflow_run.id==$run)] |
+              if length==1 then .[0] else error("artifact identity") end' "$RUNNER_TEMP/app-artifacts.json" > "$record"
+            id="$(jq -r .id "$record")"
+            digest="$(jq -r .digest "$record")"
+            size="$(jq -r .size_in_bytes "$record")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$repo/actions/artifacts/$id/zip" -o "$RUNNER_TEMP/$target.zip"
+            test "$(stat -c %s "$RUNNER_TEMP/$target.zip")" = "$size"
+            echo "${digest#sha256:}  $RUNNER_TEMP/$target.zip" | sha256sum --check
+            mkdir -p "$RUNNER_TEMP/$target"
+            unzip -q "$RUNNER_TEMP/$target.zip" -d "$RUNNER_TEMP/$target"
+            echo "PASS exact AppShelf native fixture $name artifact $id $digest"
+          }
+          download_exact "AppShelf-DeletedTerminalPair-$candidate" deleted
+          download_exact "AS048-Windows-Wire-$candidate" occurrence
+          test "$(find "$RUNNER_TEMP/deleted" -type f | wc -l)" -eq 2
+          test "$(find "$RUNNER_TEMP/occurrence" -type f | wc -l)" -eq 1
+          legacy="$(find "$RUNNER_TEMP/deleted" -type f -name windows-deleted-terminal-legacy-v2.jsonl)"
+          active="$(find "$RUNNER_TEMP/deleted" -type f -name windows-deleted-terminal-active-v3.jsonl)"
+          occurrence="$(find "$RUNNER_TEMP/occurrence" -type f -name windows-occurrences.jsonl)"
+          test "$(wc -l < "$legacy")" -eq 4
+          test "$(wc -l < "$active")" -eq 3
+          test -s "$occurrence"
+          fixtures=app/src/test/resources/tests/fixtures
+          cp "$legacy" "$fixtures/windows-deleted-legacy.jsonl"
+          cp "$active" "$fixtures/windows-deleted-active.jsonl"
+          cp "$occurrence" "$fixtures/as048-windows.jsonl"
+          git diff --name-only
+          while IFS= read -r p; do
+            [[ "$p" == "$fixtures/windows-deleted-legacy.jsonl" || "$p" == "$fixtures/windows-deleted-active.jsonl" || "$p" == "$fixtures/as048-windows.jsonl" ]]
+          done < <(git diff --name-only)
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '9.6.1'
+      - name: Prepare Robolectric for exact native tests
+        working-directory: peer
+        run: bash tools/ci_prepare_robolectric_sdks.sh
+      - name: Run published Android native Room and occurrence proof against candidate Windows wire
+        working-directory: peer
+        shell: bash
+        run: |
+          set -euo pipefail
+          GITHUB_WORKSPACE="$PWD" gradle :app:testDebugUnitTest --tests 'dev.mishakov.pockethub.sync.ReminderPairInteropTest' --tests 'dev.mishakov.pockethub.sync.ReminderSnapshotSessionTest' --no-daemon
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          cases=[c for p in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml") for c in ET.parse(p).iter("testcase")]
+          names=("acceptedSameWriterRootDeletionRetiresOnlyExactOldTerminalQueueAcrossProviders",
+                 "deletedRootQueueWithoutExactCausalProofStaysPendingAndIndependentRowPublishes",
+                 "changedVerifiedDeletionHeadCannotRetireAnyOldQueueUntilFreshPass",
+                 "differentWriterDeletionWithHigherCounterIsNotCausalProof",
+                 "unconfirmedClosedOrphanIsRetainedUntilItsRealParentArrives",
+                 "actualWindowsAcceptedDeletionFixtureRetiresOnlyMatchingAndroidQueue",
+                 "windowsSlotsStayDistinctOnReplayAndProduceCausalAndroidReplies")
+          for name in names:
+              group=[c for c in cases if c.get("name")==name]
+              assert len(group)==1 and not any(group[0].find(k) is not None for k in ("failure","error","skipped")), name
+              print("PASS native",name)
+          assert cases and not any(c.find(k) is not None for c in cases for k in ("failure","error"))
+          PY
+          for f in build/deleted-queue-interop/android-deleted.jsonl build/deleted-queue-interop/android-deleted-active.jsonl build/reminder-interop/android-return.jsonl; do
+            test "$(wc -l < "$f")" -eq 3
+          done
+          sha256sum build/deleted-queue-interop/android-deleted*.jsonl build/reminder-interop/android-return.jsonl
+      - name: Upload only reciprocal synthetic Android wire
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PocketHub-native-return-${{ github.sha }}
+          path: |
+            peer/build/deleted-queue-interop/android-deleted.jsonl
+            peer/build/deleted-queue-interop/android-deleted-active.jsonl
+            peer/build/reminder-interop/android-return.jsonl
+          if-no-files-found: error
+  windows-return:
+    needs: android-peer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 75975ba621d3afba71940cdd4a7c2a9074a4d336
+          path: candidate
+          persist-credentials: false
+      - name: Check out the previously verified native import test harness
+        uses: actions/checkout@v5
+        with:
+          ref: 4c5600ff79deee29c513be21d78228818180bfce
+          path: proof-source
+          persist-credentials: false
+      - name: Verify exact reciprocal Android artifact and execute candidate Windows native sync
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_ID: ${{ needs.android-peer.outputs.artifact-id }}
+          ANDROID_DIGEST: ${{ needs.android-peer.outputs.artifact-digest }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $sha='75975ba621d3afba71940cdd4a7c2a9074a4d336'
+          if ((git -C candidate rev-parse HEAD) -ne $sha -or (git -C proof-source rev-parse HEAD) -ne '4c5600ff79deee29c513be21d78228818180bfce') { throw 'Wrong candidate or approved test harness.' }
+          $digest=$env:ANDROID_DIGEST.ToLowerInvariant() -replace '^sha256:',''
+          if ($digest -notmatch '^[0-9a-f]{64}$') { throw 'Missing Android artifact digest.' }
+          $artifact=gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ANDROID_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$artifact.id -ne $env:ANDROID_ID -or $artifact.expired -or $artifact.name -ne "PocketHub-native-return-$env:GITHUB_SHA" -or
+              $artifact.workflow_run.head_sha -ne $env:GITHUB_SHA -or [string]$artifact.workflow_run.id -ne $env:GITHUB_RUN_ID -or $artifact.digest -ne "sha256:$digest") { throw 'Android return artifact metadata mismatch.' }
+          $archive=Join-Path $env:RUNNER_TEMP 'native-pair-return.zip'
+          Invoke-WebRequest -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ANDROID_ID/zip" -Headers @{Authorization="Bearer $env:GH_TOKEN";'User-Agent'='Exact AppShelf native paired proof'} -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne $artifact.size_in_bytes -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) { throw 'Native return checksum mismatch.' }
+          $folder=Join-Path $env:RUNNER_TEMP 'native-return'
+          Expand-Archive -LiteralPath $archive -DestinationPath $folder
+          $files=@(Get-ChildItem -LiteralPath $folder -Recurse -File)
+          if ($files.Count -ne 3) { throw 'Unexpected return artifact files.' }
+          $deletedInput=Join-Path $env:RUNNER_TEMP 'native-deleted-input'
+          New-Item -ItemType Directory -Path $deletedInput | Out-Null
+          foreach ($name in @('android-deleted.jsonl','android-deleted-active.jsonl','android-return.jsonl')) {
+            $match=@($files|Where-Object Name -eq $name)
+            if ($match.Count -ne 1 -or @(Get-Content -LiteralPath $match[0].FullName).Count -ne 3) { throw "Invalid return fixture $name." }
+            if ($name -eq 'android-return.jsonl') { Copy-Item -LiteralPath $match[0].FullName -Destination 'candidate/tests/fixtures/as048-android-return.jsonl' }
+            else { Copy-Item -LiteralPath $match[0].FullName -Destination $deletedInput }
+          }
+          # Only the disposable test harness and fixture change, never product code.
+          Copy-Item -LiteralPath 'proof-source/tests/SnapshotProbe.cs' -Destination 'candidate/tests/SnapshotProbe.cs'
+          Set-Location candidate
+          $changed=@(git diff --name-only)
+          if (@($changed|Where-Object { $_ -notin @('tests/SnapshotProbe.cs','tests/fixtures/as048-android-return.jsonl') }).Count -ne 0) { throw 'Product source changed in proof checkout.' }
+          $env:HISTORICAL_OCCURRENCE_PAIR_MODE='deleted-terminal-import'
+          $env:DELETED_TERMINAL_PAIR_INPUT=$deletedInput
+          $ps51="$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          & $ps51 -NoProfile -STA -File tests/ReminderSnapshot.Tests.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Actual native Windows sync did not accept Android return.' }
+          Remove-Item Env:HISTORICAL_OCCURRENCE_PAIR_MODE
+          & $ps51 -NoProfile -STA -File tests/ReminderPanelAudit.Tests.ps1 -OccurrencePair
+          if ($LASTEXITCODE -ne 0) { throw 'Actual Windows occurrence round trip failed.' }
+          Write-Host "PASS exact reciprocal native pair candidate $sha with PocketHub 038e7d78f8533dcbfcad5a7c2cfd11954e75d3a0; returned artifact $env:ANDROID_ID SHA256 $digest."
