@@ -283,7 +283,7 @@ jobs:
               }
             } }, Name)
           }
-          if ($env:GITHUB_REF_NAME -in @('fix/rem001-notification-audit-win','fix/rem002-deleted-terminal-queue-win')) {
+          if ($env:GITHUB_REF_NAME -in @('fix/rem001-notification-audit-win','fix/rem002-deleted-terminal-queue-win','fix/reminder-local-action-during-sync')) {
             # Prioritize actual popup/notification regressions; retain every test package.
             $tests = @($tests | Sort-Object @{ Expression = {
               switch ($_.Name) {
@@ -308,7 +308,7 @@ jobs:
             $out = $process.StandardOutput.ReadToEndAsync()
             $err = $process.StandardError.ReadToEndAsync()
             # Expanded multi-peer snapshot regression includes both native manual-choice wire directions.
-            $testTimeoutSeconds = if ($test.Name -eq 'ReminderSnapshot.Tests.ps1' -and $env:GITHUB_REF_NAME -in @('fix/rem002-partial-confirm-win','fix/rem002-weekday-wire-anchor','fix/app-relaunch-activation','prepare/app-relaunch-stable','fix/rem001-notification-audit-win','fix/rem002-deleted-terminal-queue-win')) { 540 } elseif ($test.Name -eq 'ReminderSnapshot.Tests.ps1') { 360 } elseif ($test.Name -eq 'ReminderEditorUpgrade.Tests.ps1' -and $env:GITHUB_REF_NAME -in @('prepare/app-relaunch-stable','fix/rem001-notification-audit-win','fix/rem002-deleted-terminal-queue-win')) { 360 } else { 180 }
+            $testTimeoutSeconds = if ($test.Name -eq 'ReminderSnapshot.Tests.ps1' -and $env:GITHUB_REF_NAME -in @('fix/rem002-partial-confirm-win','fix/rem002-weekday-wire-anchor','fix/app-relaunch-activation','prepare/app-relaunch-stable','fix/rem001-notification-audit-win','fix/rem002-deleted-terminal-queue-win','fix/reminder-local-action-during-sync')) { 540 } elseif ($test.Name -eq 'ReminderSnapshot.Tests.ps1') { 360 } elseif ($test.Name -eq 'ReminderEditorUpgrade.Tests.ps1' -and $env:GITHUB_REF_NAME -in @('prepare/app-relaunch-stable','fix/rem001-notification-audit-win','fix/rem002-deleted-terminal-queue-win','fix/reminder-local-action-during-sync')) { 360 } else { 180 }
             $testStarted = [Diagnostics.Stopwatch]::StartNew()
             if (-not $process.WaitForExit($testTimeoutSeconds * 1000)) {
               $process.Kill()

@@ -1421,6 +1421,12 @@ namespace AppShelf
             IReminderStore previous=Storage; Storage=storage; return previous;
         }
 
+        internal static T WithLocalMutation<T>(Func<T> action)
+        {
+            var profile=Storage as SqliteProfileReminderStore;
+            return profile==null ? action() : profile.WithLocalMutation(action);
+        }
+
         internal static T WithSyncWriter<T>(Func<SqliteReminderStore,T> action)
         {
             var profile=Storage as SqliteProfileReminderStore;
@@ -2415,6 +2421,9 @@ namespace AppShelf
         {
             if (e.Mode == Microsoft.Win32.PowerModes.Resume) ScheduleReminderExchange(ReminderSyncTrigger.Resume);
         }
+        // 1 = exclusive profile/transition/explicit conflict operation; 2 = ordinary
+        // exchange. Network I/O must not prevent unrelated local occurrence actions.
+        private const int ReminderExchangeLocalWritesAllowed = 2;
         private int _reminderSyncBusy;
 
         private void InitializeReminders()
@@ -2579,11 +2588,16 @@ namespace AppShelf
             }
             catch (Exception error)
             {
-                ConfigStore.Log(error);
-                MessageBox.Show(this, UiLanguage.T("Не удалось сохранить напоминания:\n", "Could not save reminders:\n") + error.Message,
-                    "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
+                ReportReminderSaveError(error);
                 return false;
             }
+        }
+
+        private void ReportReminderSaveError(Exception error)
+        {
+            ConfigStore.Log(error);
+            MessageBox.Show(this, UiLanguage.T("Не удалось сохранить напоминания:\n", "Could not save reminders:\n") + error.Message,
+                "AppShelf", MessageBoxButton.OK, MessageBoxImage.Error);
         }
 
         private sealed class ReminderChipSummary
@@ -2985,24 +2999,65 @@ namespace AppShelf
         // not mutable references. Validate all targets before one durable write.
         // The next recurring slot is calculated from the selected slot, not the
         // new date or current time: rescheduling one occurrence cannot shift the series.
-        private bool CanWriteSeries(string id)
+        private enum ReminderSeriesWriteBlock { None, Storage, Exchange, Transition, Conflict }
+
+        private bool ReminderExchangeBlocksLocalAction(bool ordinaryAllowed)
         {
-            if (!CanEditScheduledReminder() || Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0) != 0) return false;
-            if (!ReminderStore.SupportsFirstMerge) return true;
+            int state = Interlocked.CompareExchange(ref _reminderSyncBusy, 0, 0);
+            return state != 0 && !(ordinaryAllowed && state == ReminderExchangeLocalWritesAllowed);
+        }
+
+        private ReminderSeriesWriteBlock SeriesWriteBlock(string id, bool ordinaryAllowed)
+        {
+            if (!_remindersCanSave) return ReminderSeriesWriteBlock.Storage;
+            // An exclusive connection/transition operation can hold the profile
+            // gate over I/O. Never wait for it on the dispatcher.
+            if (ReminderExchangeBlocksLocalAction(ordinaryAllowed)) return ReminderSeriesWriteBlock.Exchange;
+            if (!ReminderStore.SupportsFirstMerge) return ReminderSeriesWriteBlock.None;
             try
             {
                 return ReminderStore.WithSyncWriter(delegate(SqliteReminderStore store)
                 {
+                    if (!store.CanEditReminder()) return ReminderSeriesWriteBlock.Transition;
                     foreach (var conflict in store.ReadSyncConflicts())
-                        if (conflict.SeriesId == id) return false;
-                    return true;
+                        if (conflict.SeriesId == id) return ReminderSeriesWriteBlock.Conflict;
+                    return ReminderSeriesWriteBlock.None;
                 });
             }
             catch (Exception error)
             {
                 ConfigStore.Log(new IOException(SafeReminderSyncError(error)));
-                return false;
+                return ReminderSeriesWriteBlock.Storage;
             }
+        }
+
+        private bool CanWriteSeries(string id)
+        {
+            return SeriesWriteBlock(id, false) == ReminderSeriesWriteBlock.None;
+        }
+
+        // Like PocketHub, serialize the short local read/validate/write against
+        // the merge, not the entire exchange. Never trust an old WPF document
+        // when the background merge has committed before its dispatcher reload.
+        private T WithFreshReminderAction<T>(Func<T> action, T rejected)
+        {
+            if (!Dispatcher.CheckAccess() || !_remindersCanSave || _reminderDocument == null ||
+                ReminderExchangeBlocksLocalAction(true)) return rejected;
+            return ReminderStore.WithLocalMutation(delegate {
+                if (ReminderExchangeBlocksLocalAction(true)) return rejected;
+                if (ReminderStore.SupportsFirstMerge)
+                {
+                    long revision = ReminderStore.WithSyncWriter(store => store.ReadRevision());
+                    if (_reminderDocument.StoreRevision != revision)
+                    {
+                        string warning; bool safe;
+                        var latest = ReminderStore.ReadPersisted(out warning, out safe);
+                        if (!safe || latest == null) return rejected;
+                        _reminderDocument = latest;
+                    }
+                }
+                return action();
+            });
         }
 
         private bool ApplyReminderTaskActions(IList<ReminderItem> expected, string action, DateTime when)
@@ -3012,6 +3067,29 @@ namespace AppShelf
 
         private bool ApplyReminderTaskActionsCore(IList<ReminderItem> expected, string action, DateTime when,
             bool interactive, PlanSlot selected = null, bool planSnooze = false)
+        {
+            if (!Dispatcher.CheckAccess()) return false;
+            var previous = _reminderDocument;
+            bool applied = false;
+            try
+            {
+                applied = WithFreshReminderAction(delegate {
+                    return ApplyReminderTaskActionsLocked(expected, action, when, selected, planSnooze);
+                }, false);
+            }
+            catch (Exception error)
+            {
+                // Do not show a modal window while the local database gate is held.
+                if (interactive) ReportReminderSaveError(error);
+                else ConfigStore.Log(error);
+            }
+            if (applied || !Object.ReferenceEquals(previous, _reminderDocument))
+                RefreshReminderViewsAfterMutation();
+            return applied;
+        }
+
+        private bool ApplyReminderTaskActionsLocked(IList<ReminderItem> expected, string action, DateTime when,
+            PlanSlot selected, bool planSnooze)
         {
             if (!Dispatcher.CheckAccess() || !_remindersCanSave || _reminderDocument == null ||
                 expected == null || expected.Count == 0 ||
@@ -3034,7 +3112,7 @@ namespace AppShelf
                     if (index < 0) return false;
                     ReminderItem original = _reminderDocument.Reminders[index];
                     if (ReminderStore.IsInbox(original) || !original.SameState(target) || !ReminderStore.IsValid(original) || original.AwaitingRestoreCheck ||
-                        !CanWriteSeries(String.IsNullOrEmpty(target.ParentId) ? target.Id : target.ParentId)) return false;
+                        SeriesWriteBlock(String.IsNullOrEmpty(target.ParentId) ? target.Id : target.ParentId, true) != ReminderSeriesWriteBlock.None) return false;
                     bool done = ReminderStore.IsTaskClosed(original);
                     DateTime due;
                     if (!ReminderStore.TryParse(PlanDueLocal(original), out due)) return false;
@@ -3136,14 +3214,16 @@ namespace AppShelf
             }
             catch (ArgumentOutOfRangeException) { return false; }
             catch (InvalidOperationException) { return false; }
-            if (!(interactive ? SaveReminders(pending) : SavePluginReminders(pending))) return false;
+            // The gate, selected series state and conflicts were checked in
+            // this same local critical section. SQLite saves data and journal together.
+            ReminderStore.Save(pending);
+            QueueReminderSync();
             foreach (KeyValuePair<ReminderItem, ReminderItem> change in updates)
             {
                 change.Key.ApplyFrom(change.Value);
                 _dismissedReminderAlertIds.Remove(change.Key.Id);
             }
             _reminderDocument.Reminders.AddRange(additions);
-            RefreshReminderViewsAfterMutation();
             return true;
         }
 
@@ -3507,7 +3587,7 @@ namespace AppShelf
             foreach (var target in targets)
             {
                 string id = target.SeriesId ?? target.Id;
-                if (checkedSeries.Add(id) && !CanWriteSeries(id)) return false;
+                if (checkedSeries.Add(id) && SeriesWriteBlock(id, true) != ReminderSeriesWriteBlock.None) return false;
             }
             ReminderDocument pending = _reminderDocument.Stage();
             foreach (PluginReminderRow target in targets)
@@ -3576,7 +3656,6 @@ namespace AppShelf
             }
             for (int i = originalCount; i < pending.Reminders.Count; i++)
                 _reminderDocument.Reminders.Add(pending.Reminders[i]);
-            RefreshReminderViewsAfterMutation();
             return true;
         }
 
@@ -3676,6 +3755,23 @@ namespace AppShelf
         private PluginReminderResult ApplyPluginReminderAction(PluginReminderAction request)
         {
             Dispatcher.VerifyAccess();
+            var previous = _reminderDocument;
+            var unavailable = new PluginReminderResult {
+                Sequence = request == null ? 0 : request.Sequence, Status = "unavailable"
+            };
+            PluginReminderResult result;
+            try
+            {
+                result = WithFreshReminderAction(delegate { return ApplyPluginReminderActionLocked(request); }, unavailable);
+            }
+            catch (Exception error) { ConfigStore.Log(error); result = unavailable; }
+            if (result.Status == "ok" || !Object.ReferenceEquals(previous, _reminderDocument))
+                RefreshReminderViewsAfterMutation();
+            return result;
+        }
+
+        private PluginReminderResult ApplyPluginReminderActionLocked(PluginReminderAction request)
+        {
             PluginReminderResult result = new PluginReminderResult
             {
                 Sequence = request == null ? 0 : request.Sequence, Status = "invalid"
@@ -3744,7 +3840,6 @@ namespace AppShelf
                     result.CreatedId = edited.Id;
                 }
                 else _reminderDocument.Reminders[index].ApplyFrom(edited);
-                RefreshReminderViewsAfterMutation();
                 result.Status = "ok";
                 return result;
             }
@@ -5377,6 +5472,20 @@ namespace AppShelf
 
         private bool ApplySelectedDaySkip(SelectedDaySkip original,DateTime now)
         {
+            var previous = _reminderDocument;
+            bool applied = false;
+            try
+            {
+                applied = WithFreshReminderAction(delegate { return ApplySelectedDaySkipLocked(original, now); }, false);
+            }
+            catch (Exception error) { ConfigStore.Log(error); }
+            if (applied || !Object.ReferenceEquals(previous, _reminderDocument))
+                RefreshReminderViewsAfterMutation();
+            return applied;
+        }
+
+        private bool ApplySelectedDaySkipLocked(SelectedDaySkip original,DateTime now)
+        {
             if(original==null||!Object.ReferenceEquals(original.Owner,_reminderDocument)) return false;
             var current=PrepareSelectedDaySkip(original.Selection,now);
             if(current==null||current.Revision!=original.Revision||current.Targets.Count!=original.Targets.Count) return false;
@@ -5525,9 +5634,23 @@ namespace AppShelf
         private void ShowPlanFailure(PlanSlot slot)
         {
             UpdateReminderList();
-            string reason = !CanWriteSeries(slot.SeriesId)
-                ? UiLanguage.T("Сохранение недоступно. Проверьте хранилище и конфликты синхронизации.",
-                    "Cannot save. Check storage and sync conflicts.") : ChangedTaskMessage();
+            string reason;
+            switch (SeriesWriteBlock(slot.SeriesId, true))
+            {
+                case ReminderSeriesWriteBlock.Storage:
+                    reason = UiLanguage.T("Не удалось прочитать хранилище напоминаний.", "Could not read reminder storage."); break;
+                case ReminderSeriesWriteBlock.Exchange:
+                    reason = UiLanguage.T("Завершите изменение подключения или подготовку обмена.",
+                        "Finish changing the connection or preparing sync."); break;
+                case ReminderSeriesWriteBlock.Transition:
+                    reason = UiLanguage.T("Завершите подготовку Inbox или отмените готовность.",
+                        "Finish Inbox preparation or withdraw readiness."); break;
+                case ReminderSeriesWriteBlock.Conflict:
+                    reason = UiLanguage.T("Сначала разрешите конфликт этого напоминания.",
+                        "Resolve the conflict for this reminder first."); break;
+                default:
+                    reason = ChangedTaskMessage(); break;
+            }
             if (_remindersList == null || _remindersWindow == null || !_remindersWindow.IsVisible)
             {
                 MessageBox.Show(ReminderDialogOwner(), reason, "AppShelf", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -9607,7 +9730,7 @@ namespace AppShelf
                     ScheduleReminderExchange(reason);
                 return;
             }
-            if (Interlocked.CompareExchange(ref _reminderSyncBusy, 1, 0) != 0)
+            if (Interlocked.CompareExchange(ref _reminderSyncBusy, manual ? 1 : ReminderExchangeLocalWritesAllowed, 0) != 0)
             {
                 if (reason == ReminderSyncTrigger.Local || reason == ReminderSyncTrigger.Network ||
                     reason == ReminderSyncTrigger.Continue || reason == ReminderSyncTrigger.Retry)
@@ -9651,6 +9774,9 @@ namespace AppShelf
                         }));
                         if (!confirmed) return;
                     }
+                    // A manual snapshot transition remains exclusive. A normal
+                    // manual pass has the same local-write policy as automatic sync.
+                    if (!transition) Interlocked.Exchange(ref _reminderSyncBusy, ReminderExchangeLocalWritesAllowed);
                     ReminderSyncHealth.Begin(reason);
                     started = true;
                     SetReminderSyncStatus(UiLanguage.T("Выполняется обмен…", "Synchronizing…"), true);

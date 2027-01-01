@@ -4822,6 +4822,7 @@ public static partial class IndependentAudit
         Case("delete a series including closed, moved and queued alerts after a failed save", DeleteSeriesWithAlert);
         Case("pending alerts remain actionable", CleanupOpenAlert);
         Case("REM-001 notification: independent coincident slots, refreshed title and tooltips, exact navigation and move", NotificationAuditPopup);
+        Case("Sequential AppShelf occurrence actions while real cloud I/O is held, SQLite revision and exclusive guard", SequentialActionsDuringExchange);
         Case("edit preserves occurrence parentId", EditOccurrence);
         Case("quick/custom intervals, validation, cancellation and save failure", Intervals);
         Case("current views preserve stored records", CleanupScopes);

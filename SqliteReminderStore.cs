@@ -8362,6 +8362,13 @@ namespace AppShelf
                 catch(Exception e) { return Failed(e,out warning,out safeToSave); }
             }
         }
+        // Keep a short local UI transaction coherent with cloud merge/receipt
+        // operations, but never hold this gate across network I/O or a dialog.
+        // Individual operations still verify the activated profile and revision.
+        internal T WithLocalMutation<T>(Func<T> action)
+        {
+            lock(gate) return action();
+        }
         internal T WithSyncWriter<T>(Func<SqliteReminderStore,T> action)
         {
             lock(gate)

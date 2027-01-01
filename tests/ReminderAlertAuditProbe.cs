@@ -218,4 +218,144 @@ public static partial class IndependentAudit
         }
         finally { modal = null; if (w != null) w.Close(); Now = previousClock; }
     }
+
+    // The transport deliberately keeps the real exchange in a network read.
+    // The UI must still commit independent occurrence actions to the SQLite
+    // journal before that network request returns.
+    private sealed class HeldReminderCloud : IReminderSyncObjectStore, IDisposable
+    {
+        private readonly IndicatorCloud inner = new IndicatorCloud();
+        internal readonly System.Threading.ManualResetEvent Entered = new System.Threading.ManualResetEvent(false);
+        internal readonly System.Threading.ManualResetEvent Resume = new System.Threading.ManualResetEvent(false);
+        internal volatile bool Hold;
+        public IList<string> ListNames()
+        {
+            if (Hold)
+            {
+                Entered.Set();
+                if (!Resume.WaitOne(20000)) throw new IOException("Synthetic network hold timed out");
+            }
+            return inner.ListNames();
+        }
+        public string Read(string name) { return inner.Read(name); }
+        public void CreateIfAbsent(string name, string content) { inner.CreateIfAbsent(name, content); }
+        public void Dispose() { Resume.Set(); Entered.Dispose(); Resume.Dispose(); }
+    }
+
+    private static void SequentialActionsDuringExchange()
+    {
+        DateTime previousClock = Now;
+        Now = new DateTime(2027, 1, 2, 8, 0, 0);
+        string folder = Path.Combine(Artifacts, "reminder-sequential-actions-sqlite");
+        Directory.CreateDirectory(folder);
+        IReminderStore previous = ReminderStore.SelectBackend(SqliteProfileReminderStore.ForStartup(folder));
+        MainWindow w = null;
+        var cloud = new HeldReminderCloud();
+        System.Threading.Thread worker = null;
+        Exception workerError = null;
+        var busy = typeof(MainWindow).GetField("_reminderSyncBusy", Private);
+        try
+        {
+            ConfigStore.Save(new AppConfig { InterfaceLanguage = UiLanguage.Russian, ShowWeather = false,
+                ShowNetwork = false, MinimizeToTray = false, RdpKeepAwake = false });
+            w = Open(seed: false);
+            Assert((bool)Get(w, "_remindersCanSave"), "Synthetic SQLite profile did not activate");
+            var a = Item("rapid-a", true, "once", Now.AddHours(1));
+            var b = Item("rapid-b", true, "once", Now.AddHours(2));
+            var c = Item("rapid-c", true, "once", Now.AddHours(3));
+            var d = Item("rapid-d", true, "once", Now.AddHours(4));
+            var untouched = Item("rapid-peer", true, "once", Now.AddHours(5));
+            Live(w).Reminders.AddRange(new[] { a, b, c, d, untouched });
+            ReminderStore.Save(Live(w));
+            var client = ReminderStore.WithSyncWriter(store => new ReminderSyncClient(store, cloud));
+            client.ConfirmFirstSync(client.PrepareFirstSync(Path.Combine(folder, "before-sync.sqlite")));
+            Call(w, "ReloadRemindersAfterCloudSync"); Drain();
+            Call(w, "ShowRemindersWindow"); Drain();
+            var list = (Window)Get(w, "_remindersWindow");
+            Assert(list != null && list.IsVisible, "Planner did not open");
+            Click(Button(list, "Сегодня"));
+            Mark(PlanControl<CheckBox>(list, "check", a.Title));
+            Assert(Live(w).Reminders.Single(x => x.Id == a.Id).TaskCompleted == true,
+                "First reminder did not save");
+
+            // Ordinary exchange: state 2, unlike state 1 (exclusive connection/
+            // migration). Run the actual synchronization client with held I/O.
+            busy.SetValue(w, 2);
+            cloud.Hold = true;
+            worker = new System.Threading.Thread(delegate() {
+                try { Call(w, "RunConnectedReminderSync", cloud, false); }
+                catch (Exception error) { workerError = error; }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+            Assert(cloud.Entered.WaitOne(8000), "Exchange never reached network I/O");
+
+            string warning; bool safe;
+            var peer = ReminderStore.ReadPersisted(out warning, out safe);
+            Assert(safe, "Could not read synthetic SQLite profile");
+            // A separate committed revision exists before WPF processes the
+            // queued cloud reload. An unrelated edit must be preserved.
+            peer.Reminders.Single(x => x.Id == untouched.Id).Title = "Peer renamed unrelated";
+            ReminderStore.Save(peer);
+            Mark(PlanControl<CheckBox>(list, "check", b.Title));
+            var stored = ReminderStore.ReadPersisted(out warning, out safe);
+            Assert(safe && stored.Reminders.Single(x => x.Id == a.Id).TaskCompleted == true &&
+                stored.Reminders.Single(x => x.Id == b.Id).TaskCompleted == true &&
+                stored.Reminders.Single(x => x.Id == untouched.Id).Title == "Peer renamed unrelated" &&
+                !cloud.Resume.WaitOne(0) && (int)busy.GetValue(w) == 2,
+                "Independent second action was blocked, lost, or overwrote the committed peer edit");
+
+            // Exact same target changed: the old click cannot finish the new
+            // version; a click on the freshly rendered row must still work.
+            peer = ReminderStore.ReadPersisted(out warning, out safe);
+            peer.Reminders.Single(x => x.Id == c.Id).Title = "Peer changed selected";
+            ReminderStore.Save(peer);
+            Mark(PlanControl<CheckBox>(list, "check", c.Title));
+            stored = ReminderStore.ReadPersisted(out warning, out safe);
+            Assert(safe && !ReminderStore.IsTaskClosed(stored.Reminders.Single(x => x.Id == c.Id)) &&
+                stored.Reminders.Single(x => x.Id == c.Id).Title == "Peer changed selected",
+                "Stale click altered the changed target");
+            PlanCommand(list, "Peer changed selected", "skip", "Пропустить напоминание");
+            stored = ReminderStore.ReadPersisted(out warning, out safe);
+            Assert(safe && stored.Reminders.Single(x => x.Id == c.Id).TaskSkipped &&
+                stored.Reminders.Single(x => x.Id == c.Id).SkipReason == "manual" &&
+                ReminderStore.WithSyncWriter(store => store.HasPendingChanges()) &&
+                !cloud.Resume.WaitOne(0), "Another independent action failed to persist and journal while network was held");
+
+            cloud.Hold = false;
+            cloud.Resume.Set();
+            Assert(worker.Join(20000) && workerError == null, "Held exchange did not finish safely: " + workerError);
+            busy.SetValue(w, 0);
+            Drain();
+            stored = ReminderStore.ReadPersisted(out warning, out safe);
+            Assert(safe && stored.Reminders.Count == 5 && stored.Reminders.Single(x => x.Id == b.Id).TaskCompleted == true &&
+                stored.Reminders.Single(x => x.Id == c.Id).TaskSkipped &&
+                stored.Reminders.Single(x => x.Id == untouched.Id).Title == "Peer renamed unrelated" &&
+                ReminderStore.WithSyncWriter(store => store.ReadSyncConflicts().Count == 0),
+                "Exchange overwrote a local action or restored a completed reminder");
+
+            // Keep the genuine exclusive transition boundary instead of
+            // disabling safety checks to allow fast clicks.
+            busy.SetValue(w, 1);
+            Mark(PlanControl<CheckBox>(list, "check", d.Title));
+            stored = ReminderStore.ReadPersisted(out warning, out safe);
+            Assert(safe && !ReminderStore.IsTaskClosed(stored.Reminders.Single(x => x.Id == d.Id)),
+                "Exclusive exchange permitted a local occurrence mutation");
+            busy.SetValue(w, 0);
+            Mark(PlanControl<CheckBox>(list, "check", d.Title));
+            stored = ReminderStore.ReadPersisted(out warning, out safe);
+            Assert(safe && stored.Reminders.Single(x => x.Id == d.Id).TaskCompleted == true,
+                "Occurrence did not resume after the exclusive exchange");
+        }
+        finally
+        {
+            cloud.Hold = false;
+            cloud.Resume.Set();
+            if (worker != null && worker.IsAlive) worker.Join(22000);
+            if (w != null) { busy.SetValue(w, 0); w.Close(); }
+            cloud.Dispose();
+            ReminderStore.SelectBackend(previous);
+            Now = previousClock;
+        }
+    }
 }
