@@ -1044,15 +1044,15 @@ jobs:
           $version = '2.45.0-beta.3'
           $candidate = '75975ba621d3afba71940cdd4a7c2a9074a4d336'
           $digest = 'sha256:3ecd583df519c066802e8effbce1702f4a947cde482044eea65c934facccee57'
-          $id = '__DRAFT_ID__'
+          $id = '506789984'
           $api = "repos/$env:GITHUB_REPOSITORY/releases/$id"
           $draft = gh api $api | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or [string]$draft.id -ne $id -or !$draft.draft -or !$draft.prerelease -or
               $draft.tag_name -ne $version -or $draft.target_commitish -ne $candidate -or
               $draft.assets.Count -ne 1 -or $draft.assets[0].name -ne 'AppShelf.exe' -or
               $draft.assets[0].size -ne 2815488 -or $draft.assets[0].digest -ne $digest) { throw 'Exact verified draft mismatch.' }
-          $gate = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/__DRAFT_RUN_ID__" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $gate.head_sha -ne '__DRAFT_SHA__' -or $gate.status -ne 'completed' -or $gate.conclusion -ne 'success') {
+          $gate = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/53183363891" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $gate.head_sha -ne '7b751a32e4bc2dc298fa785e6a93a47972cbf9ee' -or $gate.status -ne 'completed' -or $gate.conclusion -ne 'success') {
             throw 'Private draft gate did not pass.'
           }
           $peer = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.7.0-beta.2' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
@@ -1121,7 +1121,7 @@ jobs:
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/__PUBLISH_RUN_ID__" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne '__PUBLISH_SHA__' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'Public candidate gate not green.' }
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$version" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $release.draft -or !$release.prerelease -or [string]$release.id -ne '__DRAFT_ID__' -or
+          if ($LASTEXITCODE -ne 0 -or $release.draft -or !$release.prerelease -or [string]$release.id -ne '506789984' -or
               $release.assets.Count -ne 1 -or [string]$release.assets[0].id -ne '__PUBLIC_ASSET_ID__' -or $release.assets[0].size -ne 2815488 -or
               $release.assets[0].digest -ne $digest) { throw 'Public AppShelf exact artifact mismatch.' }
           $peer = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.7.0-beta.2' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
