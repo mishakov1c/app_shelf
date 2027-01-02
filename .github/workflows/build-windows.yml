@@ -1,5 +1,7 @@
 name: Build Windows application
 
+# Exact stable candidate uses the full accepted beta regression gates.
+
 on:
   push:
   pull_request:
