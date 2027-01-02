@@ -1,0 +1,294 @@
+name: Publish exact AppShelf 2.45.0 stable
+on:
+  push:
+    branches: [prepare/reminder-local-action-stable-win]
+permissions:
+  contents: read
+jobs:
+  reminder-stable-private-draft:
+    if: >-
+      ${{ github.ref_name == 'prepare/reminder-local-action-stable-win' && github.event.head_commit.message == 'release-stable: AppShelf 2.45.0' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Require exact green candidate and prepare exact private stable draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = '87d0038dadf8800828520725a126eaec895ea0de'
+          $version = '2.45.0'
+          $runId = '53235089807'
+          $jobId = '164857044884'
+          $artifactId = '18441320406'
+          $expectedHash = 'aa1ba7191444f3826f4ebdb6b39c5ca828b7e8137033bfe459cb64077fd7c4bc'
+          $archiveHash = 'sha256:5f5e286ab272007f78fc038facf3489d148419455398a942be55c288331ef9f5'
+          $expectedSize = 2815488
+          $parents = @(git cat-file -p HEAD | Where-Object { $_ -match '^parent ' })
+          $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 1 -or $parents[0] -ne "parent $candidate" -or
+              $changed.Count -ne 1 -or $changed[0] -ne '.github/workflows/release-reminder-local-stable.yml') {
+            throw 'Release-only direct child of the exact tested candidate required.'
+          }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$runId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $candidate -or $run.head_branch -ne 'prepare/reminder-local-action-stable-win' -or
+              $run.path -ne '.github/workflows/build-windows.yml' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') {
+            throw 'Pinned candidate CI not green or identity differs.'
+          }
+          $job = gh api "repos/$env:GITHUB_REPOSITORY/actions/jobs/$jobId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$job.run_id -ne $runId -or $job.conclusion -ne 'success') { throw 'Candidate job mismatch.' }
+          foreach ($name in @('Build AppShelf with .NET Framework','Verify executable','Run full isolated Windows PowerShell 5.1 STA regression tests',
+              'Verify Inbox shared golden wire fixtures and isolated two-device exchange','Require actual REM-001 popup evidence',
+              'Upload native deleted-series terminal queue wire fixtures','Verify candidate artifact matches the tested EXE','Upload Windows application')) {
+            if (@($job.steps | Where-Object { $_.name -eq $name -and $_.conclusion -eq 'success' }).Count -ne 1) {
+              throw "Missing gate: $name"
+            }
+          }
+          $log = gh run view $runId --job $jobId --log | Out-String
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to read the pinned job log.' }
+          foreach ($marker in @("Upgrade verification commit $candidate; compiled candidate SHA256 $($expectedHash.ToUpperInvariant())",
+              'PASS exact Today upgrade published 2.44.0 -> candidate 2.45.0',
+              'PASS exact Today upgrade published 2.45.0-beta.3 -> candidate 2.45.0',
+              'PASS REM-001 notification: independent coincident slots, refreshed title and tooltips, exact navigation and move',
+              'Independent audit passed=94; failed=0',
+              'PASS Sequential AppShelf occurrence actions while real cloud I/O is held, SQLite revision and exclusive guard',
+              'PASS deleted-series terminal queue legacy-v2',
+              'PASS deleted-series terminal queue active-v3',
+              'PASS deleted-series retirement negatives')) {
+            if (!$log.Contains($marker)) { throw "Missing gate in exact log: $marker" }
+          }
+          $pair = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/53237365629" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $pair.head_sha -ne '813fe0b836ef3cb90f62d26ad43380dce710b6f6' -or $pair.head_branch -ne 'verify/reminder-local-action-stable-pair-win' -or
+              $pair.path -ne '.github/workflows/verify-reminder-local-action-stable-pair.yml' -or $pair.status -ne 'completed' -or $pair.conclusion -ne 'success') {
+            throw 'Exact reciprocal native pair proof not green.'
+          }
+          $jobs = (gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/53237365629/jobs" | ConvertFrom-Json).jobs
+          if ($LASTEXITCODE -ne 0 -or @($jobs | Where-Object { $_.name -eq 'android-peer' -and $_.conclusion -eq 'success' }).Count -ne 1 -or
+              @($jobs | Where-Object { $_.name -eq 'windows-return' -and $_.conclusion -eq 'success' }).Count -ne 1) {
+            throw 'Both native pair directions must pass.'
+          }
+          $artifact = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$artifactId" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$artifact.id -ne $artifactId -or $artifact.name -ne "AppShelf-$candidate" -or
+              $artifact.expired -or $artifact.workflow_run.head_sha -ne $candidate -or
+              [string]$artifact.workflow_run.id -ne $runId -or $artifact.digest -ne $archiveHash) { throw 'Immutable artifact differs.' }
+          $folder = Join-Path $env:RUNNER_TEMP 'reminder-local-action-pinned-appshelf'
+          gh run download $runId --name "AppShelf-$candidate" --dir $folder
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned artifact download failed.' }
+          $files = @(Get-ChildItem -LiteralPath $folder -File -Recurse)
+          if ($files.Count -ne 1 -or $files[0].Name -ne 'AppShelf.exe' -or $files[0].Length -ne $expectedSize -or
+              $files[0].VersionInfo.ProductVersion -ne $version -or
+              (Get-FileHash -LiteralPath $files[0].FullName -Algorithm SHA256).Hash -ne $expectedHash) {
+            throw 'Downloaded executable differs from the pinned tested candidate.'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $files[0].FullName
+          Write-Host "Authenticode status: $($signature.Status); official Windows policy uses digest integrity, not signing."
+          if ($signature.Status -notin @('NotSigned','Valid')) { throw 'Unexpected candidate signature status.' }
+          $latest = gh release view --json tagName,isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $latest.tagName -ne '2.44.0' -or $latest.isDraft -or $latest.isPrerelease) { throw 'Stable channel changed.' }
+          $stableAsset = @($latest.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($stableAsset.Count -ne 1 -or $stableAsset[0].digest -ne 'sha256:dafcd99abb52c0a2a0cea827c8c5e4295d5c1715e80ccd860e0112c650e1b913') {
+            throw 'Stable asset changed.'
+          }
+          $prior = gh release view '2.45.0-beta.3' --json isDraft,isPrerelease,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $prior.isDraft -or !$prior.isPrerelease -or $prior.assets.Count -ne 1 -or
+              $prior.assets[0].digest -ne 'sha256:3ecd583df519c066802e8effbce1702f4a947cde482044eea65c934facccee57') { throw 'Previous beta asset changed.' }
+          $existing = @(git ls-remote --refs origin "refs/tags/$version")
+          if ($LASTEXITCODE -ne 0 -or $existing.Count -ne 0) { throw 'Refusing to create draft over existing tag.' }
+          $meta = Get-Content -LiteralPath VersionInfo.cs -Raw
+          $note = [regex]::Match($meta,'AssemblyMetadata\("AppShelf.ReleaseNotes",\s*"([^"]+)"\)')
+          if (!$note.Success -or !$meta.Contains('AssemblyInformationalVersion("2.45.0")')) { throw 'Release metadata differs.' }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'reminder-local-action-release-notes.md'
+          [IO.File]::WriteAllText($notesFile,$note.Groups[1].Value,[Text.UTF8Encoding]::new($false))
+          gh release create $version $files[0].FullName --draft --latest=false --title "AppShelf $version" --notes-file $notesFile --target $candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Private stable draft creation failed.' }
+          $draft = gh release view $version --json databaseId,isDraft,isPrerelease,targetCommitish,assets | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or !$draft.isDraft -or $draft.isPrerelease -or $draft.targetCommitish -ne $candidate -or
+              $draft.assets.Count -ne 1 -or $draft.assets[0].name -ne 'AppShelf.exe' -or
+              $draft.assets[0].size -ne $expectedSize -or $draft.assets[0].digest -ne "sha256:$expectedHash") {
+            throw 'Private draft metadata or asset mismatch.'
+          }
+          Write-Host "PASS private draft $($draft.databaseId); target $candidate; asset $expectedSize SHA256 $expectedHash. No public feed changed."
+
+  reminder-stable-publish-draft:
+    if: >-
+      ${{ github.ref_name == 'prepare/reminder-local-action-stable-win' && github.event.head_commit.message == 'release-stable: AppShelf 2.45.0 publish verified draft' }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - name: Publish only exact verified draft and verify public asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '2.45.0'
+          $candidate = '87d0038dadf8800828520725a126eaec895ea0de'
+          $digest = 'sha256:aa1ba7191444f3826f4ebdb6b39c5ca828b7e8137033bfe459cb64077fd7c4bc'
+          $id = '__DRAFT_ID__'
+          $api = "repos/$env:GITHUB_REPOSITORY/releases/$id"
+          $draft = gh api $api | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$draft.id -ne $id -or !$draft.draft -or $draft.prerelease -or
+              $draft.tag_name -ne $version -or $draft.target_commitish -ne $candidate -or
+              $draft.assets.Count -ne 1 -or $draft.assets[0].name -ne 'AppShelf.exe' -or
+              $draft.assets[0].size -ne 2815488 -or $draft.assets[0].digest -ne $digest) { throw 'Exact verified draft mismatch.' }
+          $gate = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/__DRAFT_RUN__" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $gate.head_sha -ne '__DRAFT_SHA__' -or $gate.status -ne 'completed' -or $gate.conclusion -ne 'success') {
+            throw 'Private draft gate did not pass.'
+          }
+          $peer = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.7.0-beta.2' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
+          $peerAsset = @($peer.assets | Where-Object { [string]$_.id -eq '979774243' })
+          if ([string]$peer.id -ne '505745730' -or $peer.draft -or !$peer.prerelease -or
+              $peerAsset.Count -ne 1 -or $peerAsset[0].size -ne 15820955 -or
+              $peerAsset[0].digest -ne 'sha256:adaa81b0bfdb919f21ece058aeb67cadfe746d05967c858a7ae02a7aec5d47b1') {
+            throw 'Android exact published peer mismatch.'
+          }
+          $peerRef = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/git/ref/tags/v1.7.0-beta.2' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
+          if ($peerRef.object.type -ne 'commit' -or $peerRef.object.sha -ne '038e7d78f8533dcbfcad5a7c2cfd11954e75d3a0') { throw 'Android published tag mismatch.' }
+          $stable = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $stable.tag_name -ne '2.44.0' -or $stable.draft -or $stable.prerelease) { throw 'Stable baseline changed.' }
+          $stableAsset = @($stable.assets | Where-Object name -eq 'AppShelf.exe')
+          if ($stableAsset.Count -ne 1 -or $stableAsset[0].digest -ne 'sha256:dafcd99abb52c0a2a0cea827c8c5e4295d5c1715e80ccd860e0112c650e1b913') { throw 'Stable asset changed.' }
+          $public = gh api --method PATCH $api -F draft=false -F prerelease=false -f make_latest=true | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $public.draft -or $public.prerelease -or [string]$public.id -ne $id) { throw 'Publication failed.' }
+          $tag = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$version" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $tag.object.type -ne 'commit' -or $tag.object.sha -ne $candidate) { throw 'Published tag differs from tested source.' }
+          $visible = $null
+          for ($i=1; $i -le 8; $i++) {
+            try {
+              $visible = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$version" -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
+              break
+            } catch { if ($i -eq 8) { throw }; Start-Sleep -Seconds 10 }
+          }
+          if ($visible.draft -or $visible.prerelease -or [string]$visible.id -ne $id -or
+              $visible.assets.Count -ne 1 -or $visible.assets[0].size -ne 2815488 -or $visible.assets[0].digest -ne $digest) {
+            throw 'Public metadata mismatch.'
+          }
+          $download = Join-Path $env:RUNNER_TEMP 'AppShelf-public.exe'
+          Invoke-WebRequest -Uri $visible.assets[0].browser_download_url -OutFile $download
+          $file = Get-Item -LiteralPath $download
+          if ($file.Length -ne 2815488 -or $file.VersionInfo.ProductVersion -ne $version -or
+              ('sha256:' + (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant()) -ne $digest) {
+            throw 'Public EXE exact bytes mismatch.'
+          }
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or [string]$latest.id -ne $id -or $latest.tag_name -ne $version -or $latest.prerelease -or $latest.draft) { throw 'New stable latest was not activated.' }
+          Write-Host "PASS public stable $id asset $($visible.assets[0].id), tag $candidate, size 2815488 $digest. Previous stable asset verified; new stable latest active. Update feed intentionally held."
+
+  reminder-stable-feed:
+    if: >-
+      ${{ github.ref_name == 'prepare/reminder-local-action-stable-win' && github.event.head_commit.message == 'release-stable: AppShelf 2.45.0 refresh verified feed' }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: appshelf-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 87d0038dadf8800828520725a126eaec895ea0de
+          fetch-depth: 0
+      - name: Verify public AppShelf candidate and unchanged PocketHub peer, refresh using stock CAS publisher
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '2.45.0'
+          $digest = 'sha256:aa1ba7191444f3826f4ebdb6b39c5ca828b7e8137033bfe459cb64077fd7c4bc'
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/__PUBLISH_RUN__" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne '__PUBLISH_SHA__' -or $run.status -ne 'completed' -or $run.conclusion -ne 'success') { throw 'Public candidate gate not green.' }
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$version" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $release.draft -or $release.prerelease -or [string]$release.id -ne '__DRAFT_ID__' -or
+              $release.assets.Count -ne 1 -or [string]$release.assets[0].id -ne '__PUBLIC_ASSET_ID__' -or $release.assets[0].size -ne 2815488 -or
+              $release.assets[0].digest -ne $digest) { throw 'Public AppShelf exact artifact mismatch.' }
+          $peer = Invoke-RestMethod -Uri 'https://api.github.com/repos/mishakov1c/PocketHub/releases/tags/v1.7.0-beta.2' -Headers @{ 'User-Agent' = 'AppShelf paired release verification' }
+          $asset = @($peer.assets | Where-Object { [string]$_.id -eq '979774243' })
+          if ($peer.draft -or !$peer.prerelease -or [string]$peer.id -ne '505745730' -or $asset.Count -ne 1 -or
+              $asset[0].size -ne 15820955 -or $asset[0].digest -ne 'sha256:adaa81b0bfdb919f21ece058aeb67cadfe746d05967c858a7ae02a7aec5d47b1') { throw 'Android public exact artifact mismatch.' }
+          $old = gh api "repos/$env:GITHUB_REPOSITORY/contents/releases.json?ref=update-feed" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $old.sha -ne 'c20bc8d390981d42fdd1fdbbce211fa5e6f9f127') { throw 'Prior exact feed changed; reconcile before replacing.' }
+          $oldRows = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($old.content)) | ConvertFrom-Json).releases
+          if ($oldRows.Count -ne 145) { throw 'Previously verified feed count changed.' }
+          $expectedOld = @('2.45.0-beta.3','2.45.0-beta.2','2.45.0-beta.1','2.44.0','2.44.0-beta.5','2.44.0-beta.4','2.44.0-beta.3','2.44.0-beta.2','2.44.0-beta.1','2.43.0','2.43.0-beta.3','2.43.0-beta.2','2.42.0','2.42.0-beta.3','2.42.0-beta.2','2.42.0-beta.1','2.41.0-beta.2','2.41.0-beta.1','2.40.1-beta.1','2.40.0','2.40.0-beta.1','2.39.0','2.39.0-beta.2','2.39.0-beta.1','2.38.0','2.38.0-beta.1','2.37.0','2.37.0-beta.9','2.37.0-beta.8','2.37.0-beta.7','2.37.0-beta.6','2.37.0-beta.5','2.37.0-beta.4','2.37.0-beta.3','2.37.0-beta.2','2.37.0-beta.1','2.36.0','2.36.0-beta.23','2.36.0-beta.22','2.36.0-beta.21','2.36.0-beta.20','2.36.0-beta.19','2.36.0-beta.18','2.36.0-beta.17','2.36.0-beta.16','2.36.0-beta.15','2.36.0-beta.14','2.36.0-beta.12','2.36.0-beta.9','2.36.0-beta.8','2.36.0-beta.7','2.36.0-beta.6','2.36.0-beta.5','2.36.0-beta.11','2.36.0-beta.10','2.36.0-beta.4','2.36.0-beta.3','2.36.0-beta.2','2.36.0-beta.1','2.35.0','2.34.1-beta.9','2.34.1-beta.8','2.34.1-beta.7','2.34.1-beta.6','2.34.1-beta.5','2.34.1-beta.16','2.34.1-beta.15','2.34.1-beta.14','2.34.1-beta.13','2.34.1-beta.12','2.34.1-beta.11','2.34.1-beta.10','2.34.1-beta.4','2.34.1-beta.3','2.34.1-beta.2','2.34.1-beta.1','2.34.0','2.34.0-beta.1','2.33.2-beta.1','2.33.1','2.33.1-beta.1','2.33.0','2.33.0-beta.3','2.33.0-beta.2','2.33.0-beta.1','2.32.0','2.32.0-beta.2','2.32.0-beta.1','2.31.0','2.31.0-beta.1','2.30.0','2.30.0-beta.5','2.30.0-beta.4','2.30.0-beta.3','2.30.0-beta.2','2.30.0-beta.1','2.29.0','2.29.0-beta.2','2.29.0-beta.1','2.28.0','2.28.0-beta.5','2.28.0-beta.4','2.28.0-beta.3','2.28.0-beta.2','2.28.0-beta.1','2.27.1','2.27.1-beta.1','2.27.0','2.27.0-beta.4','2.27.0-beta.3','2.27.0-beta.2','2.27.0-beta.1','2.26.2-beta.2','2.26.2-beta.1','2.26.1','2.26.0','2.26.0-beta.1','2.25.1','2.25.0','2.24.4','2.24.3','2.24.2','2.24.1','2.24.0','2.24.0-beta.4','2.24.0-beta.3','2.24.0-beta.2','2.24.0-beta.1','2.23.0','2.23.0-beta.8','2.23.0-beta.7','2.23.0-beta.6','2.23.0-beta.5','2.23.0-beta.4','2.23.0-beta.3','2.23.0-beta.2','2.23.0-beta.1','2.22.0','2.21.1','2.21.0','2.20.0','2.19.3','2.19.2','2.19.1','2.19.0')
+          foreach ($tag in $expectedOld) { if (!($oldRows.tag_name -contains $tag)) { throw "Previously verified feed row disappeared: $tag" } }
+          python scripts/publish_update_feed.py --expected-tag $version
+          if ($LASTEXITCODE -ne 0) { throw 'Stock CAS publisher failed.' }
+          $new = gh api "repos/$env:GITHUB_REPOSITORY/contents/releases.json?ref=update-feed" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'New manifest not readable.' }
+          $rows = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($new.content)) | ConvertFrom-Json).releases
+          foreach ($row in $oldRows) {
+            $match = @($rows | Where-Object tag_name -eq $row.tag_name)
+            if ($match.Count -ne 1 -or (($match[0] | ConvertTo-Json -Depth 20 -Compress) -ne ($row | ConvertTo-Json -Depth 20 -Compress))) {
+              throw "Prior feed row not preserved exactly: $($row.tag_name)"
+            }
+          }
+          $beta = @($rows | Where-Object tag_name -eq $version)
+          if ($beta.Count -ne 1 -or $beta[0].prerelease -or $beta[0].draft -or $beta[0].assets.Count -ne 1 -or
+              $beta[0].assets[0].digest -ne $digest -or $beta[0].assets[0].size -ne 2815488) { throw 'Published feed candidate row mismatch.' }
+          $branch = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/update-feed" --jq .object.sha
+          if ($LASTEXITCODE -ne 0) { throw 'Feed ref unavailable.' }
+          Write-Host "PASS feed CAS retained $($oldRows.Count) existing exact rows; $($rows.Count) total; feed HEAD $branch; blob $($new.sha)"
+          $uri = 'https://raw.githubusercontent.com/mishakov1c/app_shelf/update-feed/releases.json'
+          $visible = $false
+          for ($i=1; $i -le 12 -and !$visible; $i++) {
+            $feed = Invoke-RestMethod -Uri $uri -TimeoutSec 15
+            $publicBeta = @($feed.releases | Where-Object tag_name -eq $version)
+            $visible = $publicBeta.Count -eq 1 -and !$publicBeta[0].prerelease -and !$publicBeta[0].draft -and
+              $publicBeta[0].assets[0].digest -eq $digest -and $publicBeta[0].assets[0].size -eq 2815488
+            if (!$visible -and $i -lt 12) { Start-Sleep -Seconds 15 }
+          }
+          if (!$visible) { throw 'Public raw CDN has not updated.' }
+          if ($rows.Count -ne 146) { throw 'Expected precisely one new release row.' }
+          foreach ($tag in $expectedOld) { if (!($feed.releases.tag_name -contains $tag)) { throw "Public feed lacks old row $tag" } }
+          Write-Host "PASS actual public raw CDN manifest exact stable; prior $($expectedOld.Count) tags retained."
+      - name: Verify actual stock stable and previous beta updater channels and download
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $probe = @'
+          string installed=AppUpdate.InstalledVersionText();
+          Assert(installed==Environment.GetEnvironmentVariable("APPSHELF_STOCK_UPDATER_VERSION"),"Wrong stock updater metadata "+installed);
+          Assert(stable.Releases[0].VersionText==version,"Stable OFF must offer 2.45.0");
+          Assert(preview.Releases[0].VersionText==version,"Preview ON must also offer newest stable");
+          Assert(AppUpdate.CanInstallCore(version,installed),"Stable upgrade from stock disallowed");
+          Assert(!AppUpdate.CanInstallCore("2.44.0",version),"New stable may not downgrade");
+          Assert(!AppUpdate.CanInstallCore("2.45.0-beta.3",version),"New stable may not downgrade to prior beta");
+          Console.WriteLine("PASS stock "+installed+" OFF="+version+" ON="+version+" no downgrade.");
+          '@
+          $marker = 'Assert(beta!=null,"Requested beta unavailable from the public update channel");'
+          foreach ($baseline in @('2.44.0','2.45.0-beta.3')) {
+            git checkout --detach "refs/tags/$baseline"
+            if ($LASTEXITCODE -ne 0) { throw "Unable to check out exact published stock tag $baseline." }
+            $env:APPSHELF_STOCK_UPDATER_VERSION = $baseline
+            $test = Join-Path $env:GITHUB_WORKSPACE 'tests/ManualReleaseNetwork.Tests.ps1'
+            $body = [IO.File]::ReadAllText($test)
+            $old = 'Assert(Array.Find(stable.Releases,r=>r.VersionText==version)==null,"Beta leaked into stable channel");'
+            if (!$body.Contains($marker) -or !$body.Contains($old)) { throw 'Stock updater test fixture has changed.' }
+            $body = $body.Replace($old,'Assert(Array.Find(stable.Releases,r=>r.VersionText==version)!=null,"Stable absent from stable channel");')
+            $body = $body.Replace('is available only in the beta feed','is available in both channels')
+            [IO.File]::WriteAllText($test,$body.Replace($marker,$marker+[Environment]::NewLine+$probe),[Text.UTF8Encoding]::new($false))
+            $ps51 = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            & $ps51 -NoProfile -STA -File $test -Run -ExpectedBeta '2.45.0'
+            if ($LASTEXITCODE -ne 0) { throw "Actual stock updater failed for $baseline." }
+            git restore -- $test
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to restore disposable fixture.' }
+          }
